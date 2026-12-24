@@ -4,9 +4,9 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 
 - **Propietario:** `blueorb14`
 - **Repositorio privado:** `blueorb14/Investigador` (`https://github.com/blueorb14/Investigador`)
-- **Versión pública:** `0.1.1.1`
-- **Versión completa:** `0.1.1.1.0.2026`
-- **versionCode:** `3`
+- **Versión pública:** `0.1.1.2`
+- **Versión completa:** `0.1.1.2.0.2026`
+- **versionCode:** `4`
 - **applicationId:** `com.aistudio.researchhub.bhxkrn`
 - **Idioma de interfaz:** Español
 - **Dispositivo prioritario:** Motorola Moto G52 (Android 13, ARM64, Snapdragon 680, 6 GB RAM)
@@ -60,3 +60,4 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 - [docs/IMPLEMENTATION_REPORT_0.1.1.md](docs/IMPLEMENTATION_REPORT_0.1.1.md)
 - [docs/CI_CD_GITHUB_ACTIONS.md](docs/CI_CD_GITHUB_ACTIONS.md)
 - [docs/IMPLEMENTATION_REPORT_0.1.1.1.md](docs/IMPLEMENTATION_REPORT_0.1.1.1.md)
+- [docs/IMPLEMENTATION_REPORT_0.1.1.2.md](docs/IMPLEMENTATION_REPORT_0.1.1.2.md)

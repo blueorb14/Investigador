@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.example.AppInfo
 import com.example.ui.UpdaterUiState
 import com.example.updater.UpdateCheckResult
+import com.example.updater.VersionComparator
 
 @Composable
 fun SettingsScreen(
@@ -378,19 +379,20 @@ private fun UpdateResultPanel(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val cleanNewVersion = VersionComparator.displayVersionLabel(rel.tagName)
                     Text(
-                        text = "Nueva versión disponible: ${rel.tagName}",
+                        text = "Nueva versión disponible: $cleanNewVersion",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        text = "Instalada: ${AppInfo.FULL_VERSION}",
+                        text = "Versión instalada: ${AppInfo.PUBLIC_VERSION} (${AppInfo.FULL_VERSION}, vc ${AppInfo.VERSION_CODE})",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     if (!rel.apkAssetName.isNullOrBlank()) {
                         Text(
-                            text = "APK: ${rel.apkAssetName} (${formatAssetSize(rel.apkSizeBytes)})",
+                            text = "Tamaño de la actualización: ${formatAssetSize(rel.apkSizeBytes)} · ${rel.apkAssetName}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -400,6 +402,21 @@ private fun UpdateResultPanel(
                             text = "versionCode publicado: $vc (instalado: ${AppInfo.VERSION_CODE})",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    rel.certCompatible?.let { compatible ->
+                        Text(
+                            text = if (compatible) {
+                                "Firma: compatible con la instalación actual"
+                            } else {
+                                "Firma: incompatible (requiere respaldo .rhub antes de reinstalar)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (compatible) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            }
                         )
                     }
                     rel.apkSha256?.let { hash ->
@@ -417,6 +434,11 @@ private fun UpdateResultPanel(
                         )
                     }
                     Text(
+                        text = "Novedades principales:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
                         text = rel.notes,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
@@ -427,7 +449,7 @@ private fun UpdateResultPanel(
                     ) {
                         Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Abrir release en GitHub")
+                        Text("Actualizar")
                     }
                 }
             }

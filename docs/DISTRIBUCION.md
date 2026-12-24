@@ -3,16 +3,14 @@
 - **Repositorio objetivo:** `https://github.com/blueorb14/Investigador` (privado)
 - **Ruta directa a Releases:** `https://github.com/blueorb14/Investigador/releases`
 - **Paquete (`applicationId`):** `com.aistudio.researchhub.bhxkrn`
-- **Versión pública / interna actual:** `0.1.1.1` / `0.1.1.1.0.2026`
-- **versionCode:** `3`
-- **Archivo generado localmente:** `dist/ResearchHub-v0.1.1.1-debug.apk` (copia verificada de `app/build/outputs/apk/debug/app-debug.apk`)
-- **Tamaño exacto:** `22297522` bytes (`21.26 MiB` / `22.3 MB` aprox.)
-- **SHA-256:** `cea13ed2c92dde924fb3c47730a584bb1fb334f5c193ae3218fc9748fde69232`
-- **Firma:** Debug (`CN=Android Debug, O=Android, C=US`, esquema APK Signature Scheme v2, SHA-256 cert `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`) — **NO es una firma Release de distribución.** *(Misma clave Debug que v0.1 y v0.1.1; actualizar encima conserva datos locales.)*
+- **Versión pública / interna actual:** `0.1.1.2` / `0.1.1.2.0.2026`
+- **versionCode:** `4`
+- **Archivo generado localmente:** `dist/ResearchHub-v0.1.1.2-debug.apk` (copia verificada de `app/build/outputs/apk/debug/app-debug.apk`)
+- **Tamaño exacto:** `22313906` bytes (`21.28 MiB` / `22.3 MB` aprox.)
+- **SHA-256:** `2ab76854d44389b6b0680d03d34d3561acf368ad49b0abef592ac26126fad612`
+- **Firma:** Debug (`CN=Android Debug, O=Android, C=US`, esquema APK Signature Scheme v2, SHA-256 cert `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`) — **NO es una firma Release de distribución.** *(Idéntica a la de `v0.1`, `v0.1.1` y `v0.1.1.1`: permite actualizar encima sin desinstalar y conservando datos de Room mediante `MIGRATION_1_2`.)*
 - **Estado de publicación en GitHub:** **No publicado desde este entorno** (sin `.git`, sin CLI `gh` y sin credenciales/secrets configurados).
-- **Respaldos históricos conservados en `dist/`:**
-  - `dist/ResearchHub-v0.1.1-debug.apk` (`22342276` bytes, SHA-256 `07bc88ca94b5e3e965ab6000ac96e4eae83594229c482eed21d7d20515163956`, `versionCode = 2`).
-  - `dist/ResearchHub-v0.1-debug.apk` (`22506935` bytes, SHA-256 `c515bf15d756073cbf793f6dd50dfb68b4c3d1c82708c0a981159faf30158d4b`, `versionCode = 1`).
+- **Nota sobre respaldos en `dist/`:** tras reiniciarse el entorno temporal, `dist/` solo contiene `ResearchHub-v0.1.1.2-debug.apk` (excluido de Git vía `.gitignore`).
 
 ---
 

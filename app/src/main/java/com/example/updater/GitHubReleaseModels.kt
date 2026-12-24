@@ -12,6 +12,7 @@ data class GitHubRepoResponse(
 
 @JsonClass(generateAdapter = true)
 data class GitHubReleaseAsset(
+    @Json(name = "id") val id: Long? = null,
     @Json(name = "name") val name: String,
     @Json(name = "size") val sizeBytes: Long,
     @Json(name = "browser_download_url") val browserDownloadUrl: String,
@@ -44,7 +45,9 @@ data class AvailableReleaseInfo(
     val releaseVersionCode: Int? = null,
     val releaseApplicationId: String? = null,
     val certSha256: String? = null,
-    val compatibilityWarning: String? = null
+    val compatibilityWarning: String? = null,
+    val apkAssetId: Long? = null,
+    val certCompatible: Boolean? = null
 )
 
 sealed class UpdateCheckResult {

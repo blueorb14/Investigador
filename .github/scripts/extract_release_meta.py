@@ -99,10 +99,16 @@ def write_github_output(values: dict[str, str]) -> None:
 def cmd_read_config(args: argparse.Namespace) -> None:
     cfg = parse_gradle_config(Path(args.gradle))
     git_info = get_git_info()
-    # Tag único compatible con VersionComparator:
-    # substringBefore('-') deja exactamente la versión completa de 6 segmentos.
-    tag = f"v{cfg['full_version']}-vc{cfg['version_code']}-{git_info['short_sha']}"
-    apk_name = f"ResearchHub-{tag}-debug.apk"
+    ref_type = os.environ.get("GITHUB_REF_TYPE", "")
+    ref_name = os.environ.get("GITHUB_REF_NAME", "")
+    if ref_type == "tag" and ref_name:
+        tag = ref_name
+        apk_name = f"ResearchHub-{tag}-debug.apk"
+    else:
+        # Tag único en pushes a main compatible con VersionComparator:
+        # substringBefore('-') deja exactamente la versión completa de 6 segmentos.
+        tag = f"v{cfg['full_version']}-vc{cfg['version_code']}-{git_info['short_sha']}"
+        apk_name = f"ResearchHub-{tag}-debug.apk"
     outputs = {
         **cfg,
         "short_sha": git_info["short_sha"],

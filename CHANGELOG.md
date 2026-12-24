@@ -2,6 +2,21 @@
 
 Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año`
 
+## [0.1.1.2.0.2026] — Versión pública `0.1.1.2` (versionCode `4`)
+
+### Mejorado
+- **Verificación real de certificado en el dispositivo (`SigningInfoHelper`):** lectura sin permisos adicionales de la huella SHA-256 del certificado de la APK instalada (`GET_SIGNING_CERTIFICATES` en API 28+, `GET_SIGNATURES` en API 24–27) y comparación automática contra el campo `Certificado SHA-256` publicado en la Release.
+- **Actualizador interno (`GitHubUpdateClient`, `GitHubReleaseModels`, `VersionComparator`, `SettingsScreen`):**
+  - Nuevo helper `VersionComparator.displayVersionLabel()` para mostrar etiquetas legibles (`0.1` → `0.1.1.2`) tanto en tags `v0.1.1.2` como en tags CI `v0.1.1.2.0.2026-vc4-<sha>`.
+  - Muestra claramente **Versión instalada**, **Nueva versión**, **Tamaño de la actualización**, **versionCode publicado**, **Firma compatible / incompatible**, **SHA-256**, **Novedades principales** y botón **`Actualizar`**.
+  - `GitHubReleaseAsset` incorpora `id` opcional (`apkAssetId`) para identificar el asset en repositorios privados.
+- **Script CI/CD (`.github/scripts/extract_release_meta.py`):** en `push` de etiqueta (`GITHUB_REF_TYPE == "tag"`), usa la etiqueta exacta (p. ej. `v0.1.1.2`); en `push` a `main`, mantiene el tag único no sobrescribible `v<FULL_VERSION>-vc<versionCode>-<shortSha>`.
+
+### Decisiones y limitaciones honestas
+- **Cumplimiento Google Play Creator Program:** no se declara `REQUEST_INSTALL_PACKAGES` ni se invoca `PackageInstaller`/`Intent.ACTION_INSTALL_PACKAGE`. Al pulsar **`Actualizar`**, se abre la Release oficial en GitHub con `Intent.ACTION_VIEW` para descarga y confirmación manual del usuario.
+- **Tipo de firma:** compilación **Debug** firmada con el mismo certificado `debug.keystore` que `v0.1` (`19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`), porque no existe un keystore Release (`.jks`) y cambiar de firma impediría actualizar la instalación `v0.1` sin desinstalar.
+- **Publicación en GitHub:** no realizada desde este entorno aislado (sin `.git`, CLI `gh` ni credenciales).
+
 ## [0.1.1.1.0.2026] — Versión pública `0.1.1.1` (versionCode `3`)
 
 ### Mejorado

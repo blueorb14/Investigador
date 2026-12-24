@@ -53,4 +53,17 @@ object VersionComparator {
         val parts = parseSegments(fullOrTag) ?: return fullOrTag
         return if (parts.size >= 2) "${parts[0]}.${parts[1]}" else fullOrTag
     }
+
+    /**
+     * Etiqueta legible que conserva los segmentos significativos sin ceros finales innecesarios
+     * ni el año (p. ej. "0.1.0.0.0.2026" -> "0.1", "v0.1.1.2.0.2026-vc4-abc" -> "0.1.1.2").
+     */
+    fun displayVersionLabel(fullOrTag: String): String {
+        val parts = parseSegments(fullOrTag) ?: return fullOrTag.removePrefix("v").removePrefix("V")
+        val significant = (if (parts.size >= 6) parts.take(5) else parts).toMutableList()
+        while (significant.size > 2 && significant.last() == 0) {
+            significant.removeAt(significant.lastIndex)
+        }
+        return significant.joinToString(".")
+    }
 }

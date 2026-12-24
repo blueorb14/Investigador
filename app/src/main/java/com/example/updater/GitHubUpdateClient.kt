@@ -47,13 +47,19 @@ object ReleaseMetadataParser {
     fun evaluateCompatibilityWarning(
         meta: ParsedReleaseMetadata,
         currentApplicationId: String,
-        currentVersionCode: Int
+        currentVersionCode: Int,
+        installedCertSha256: String? = null
     ): String? {
         if (!meta.applicationId.isNullOrBlank() && meta.applicationId != currentApplicationId) {
             return "El paquete de la release (${meta.applicationId}) no coincide con el instalado ($currentApplicationId)."
         }
         if (meta.versionCode != null && meta.versionCode <= currentVersionCode) {
             return "El versionCode publicado (${meta.versionCode}) no supera al instalado ($currentVersionCode); Android podría rechazar la actualización."
+        }
+        val normInstalled = installedCertSha256?.replace(":", "")?.trim()?.lowercase()
+        val normRelease = meta.certSha256?.replace(":", "")?.trim()?.lowercase()
+        if (!normInstalled.isNullOrBlank() && !normRelease.isNullOrBlank() && normInstalled != normRelease) {
+            return "La firma de la release no coincide con la instalación actual; Android impedirá actualizar directamente sin desinstalar."
         }
         return null
     }
@@ -73,6 +79,7 @@ class GitHubUpdateClient(
     private val currentFullVersion: String = AppInfo.FULL_VERSION,
     private val currentVersionCode: Int = AppInfo.VERSION_CODE,
     private val currentApplicationId: String = BuildConfig.APPLICATION_ID,
+    private val installedCertSha256: String? = null,
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -203,8 +210,16 @@ class GitHubUpdateClient(
                         val warning = ReleaseMetadataParser.evaluateCompatibilityWarning(
                             meta = bestMeta,
                             currentApplicationId = currentApplicationId,
-                            currentVersionCode = currentVersionCode
+                            currentVersionCode = currentVersionCode,
+                            installedCertSha256 = installedCertSha256
                         )
+                        val normInstalled = installedCertSha256?.replace(":", "")?.trim()?.lowercase()
+                        val normRelease = bestMeta.certSha256?.replace(":", "")?.trim()?.lowercase()
+                        val certCompatible: Boolean? = if (!normInstalled.isNullOrBlank() && !normRelease.isNullOrBlank()) {
+                            normInstalled == normRelease
+                        } else {
+                            null
+                        }
                         UpdateCheckResult.UpdateAvailable(
                             AvailableReleaseInfo(
                                 tagName = best.tagName,
@@ -221,7 +236,9 @@ class GitHubUpdateClient(
                                 releaseVersionCode = bestMeta.versionCode,
                                 releaseApplicationId = bestMeta.applicationId,
                                 certSha256 = bestMeta.certSha256,
-                                compatibilityWarning = warning
+                                compatibilityWarning = warning,
+                                apkAssetId = apkAsset?.id,
+                                certCompatible = certCompatible
                             )
                         )
                     }

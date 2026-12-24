@@ -20,7 +20,9 @@ import com.example.model.SourceExtractionStatus
 import com.example.model.VerificationStatus
 import com.example.updater.GitHubUpdateClient
 import com.example.updater.SecureTokenStore
+import com.example.updater.SigningInfoHelper
 import com.example.updater.UpdateCheckResult
+import com.example.updater.VersionComparator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,7 +62,9 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     private val rhubManager = RhubFormatManager()
     private val textImportManager = TextImportManager(rhubManager)
     private val tokenStore = SecureTokenStore(application)
-    private val updateClient = GitHubUpdateClient()
+    private val updateClient = GitHubUpdateClient(
+        installedCertSha256 = SigningInfoHelper.getInstalledCertSha256(application)
+    )
 
     private val extractionJobs = mutableMapOf<String, Job>()
 
@@ -471,7 +475,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
             }
             when (result) {
                 is UpdateCheckResult.UpdateAvailable ->
-                    emitMessage("Nueva versión disponible: ${result.release.tagName}")
+                    emitMessage("Nueva versión disponible: ${VersionComparator.displayVersionLabel(result.release.tagName)}")
                 is UpdateCheckResult.UpToDate ->
                     emitMessage(
                         if (result.latestTag != null) {
