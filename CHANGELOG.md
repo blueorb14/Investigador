@@ -11,7 +11,7 @@ Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año
 - Validador y extractor real de URLs HTTP/HTTPS (`OkHttp` + `Jsoup`) con detección honesta de errores (red, tiempo de espera, HTTP 401/403/404/429/5xx, contenido vacío, protecciones, autenticación y SPA que requieren JavaScript) y cancelación.
 - Formato contenedor propio `.rhub` (ZIP) con `manifest.json`, `investigation.md`, `sources.json` y `metadata/info.json`, más validación contra Zip Slip y límites de descompresión.
 - Exportación `.md` y `.rhub`, copia al portapapeles, Android Sharesheet con `FileProvider` e importación `.rhub`, `.md`, `.json` y `.txt` mediante Storage Access Framework (sin permisos de almacenamiento).
-- Comprobador de actualizaciones para el repositorio privado `blueorb14/Research-Hub` con token cifrado mediante **Android Keystore (AES-256-GCM)** y comparador de versión de 6 segmentos.
+- Comprobador de actualizaciones para el repositorio privado `blueorb14/Investigador` con token cifrado mediante **Android Keystore (AES-256-GCM)** y comparador de versión de 6 segmentos.
 - Icono adaptativo personalizado y recursos tipográficos locales (`Source Serif 4`, `Plus Jakarta Sans`, `JetBrains Mono`).
 - Pruebas unitarias y de integración Robolectric (`ResearchHubCoreTest.kt` y `ResearchHubPersistenceTest.kt`).
 

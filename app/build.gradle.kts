@@ -22,7 +22,7 @@ android {
     buildConfigField("String", "FULL_VERSION", "\"0.1.0.0.0.2026\"")
     buildConfigField("String", "PUBLIC_VERSION", "\"0.1\"")
     buildConfigField("String", "GITHUB_OWNER", "\"blueorb14\"")
-    buildConfigField("String", "GITHUB_REPO", "\"Research-Hub\"")
+    buildConfigField("String", "GITHUB_REPO", "\"Investigador\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

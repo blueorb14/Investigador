@@ -3,7 +3,7 @@
 Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso local para crear, organizar, almacenar, importar y exportar investigaciones.
 
 - **Propietario:** `blueorb14`
-- **Repositorio privado previsto:** `blueorb14/Research-Hub`
+- **Repositorio privado:** `blueorb14/Investigador` (`https://github.com/blueorb14/Investigador`)
 - **Versión pública:** `0.1`
 - **Versión completa:** `0.1.0.0.0.2026`
 - **versionCode:** `1`
@@ -20,7 +20,7 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 4. **Distinción entre extracción y verificación**: ninguna fuente descargada se marca como verificada automáticamente; la síntesis se etiqueta siempre como provisional.
 5. **Formato propio `.rhub` (ZIP)** con `manifest.json`, `investigation.md`, `sources.json` y `metadata/info.json`. Importación protegida contra **Zip Slip**, rutas absolutas y descompresión excesiva.
 6. **Exportación e importación**: exportar `.md` y `.rhub` (SAF sin permisos de almacenamiento), copiar al portapapeles, compartir mediante Android Sharesheet (`FileProvider`), e importar `.rhub`, `.md`, `.json` y `.txt`.
-7. **Comprobador de actualizaciones en GitHub Releases**: almacenamiento cifrado del token personal con **Android Keystore (AES-256-GCM)**, validación real contra `blueorb14/Research-Hub`, comparador de versión de 6 segmentos y borrado de credenciales.
+7. **Comprobador de actualizaciones en GitHub Releases**: almacenamiento cifrado del token personal con **Android Keystore (AES-256-GCM)**, validación real contra `blueorb14/Investigador`, comparador de versión de 6 segmentos y borrado de credenciales.
    - *Nota de cumplimiento (Google Play Creator Program):* no se declara `REQUEST_INSTALL_PACKAGES` ni se instalan APKs desde dentro de la app; al detectar una versión más reciente se abre el enlace oficial de la release con `Intent.ACTION_VIEW`.
 
 ## Estructura del proyecto
@@ -55,4 +55,5 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 
 - [CHANGELOG.md](CHANGELOG.md)
 - [docs/RHUB_FORMAT.md](docs/RHUB_FORMAT.md)
+- [docs/DISTRIBUCION.md](docs/DISTRIBUCION.md)
 - [docs/IMPLEMENTATION_REPORT_0.1.md](docs/IMPLEMENTATION_REPORT_0.1.md)

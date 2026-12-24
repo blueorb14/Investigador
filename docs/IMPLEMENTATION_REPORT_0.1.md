@@ -12,7 +12,7 @@
 - **JDK:** OpenJDK Temurin `21.0.13.1` LTS.
 - **Gradle / AGP / Kotlin / KSP:** `9.3.1` / `9.1.1` / `2.4.21` / `2.3.14`.
 - **Android SDK:** `android-36`, `android-36.1`, `android-37.0` (build-tools `36.0.0` y `37.0.0`).
-- **GitHub / Git:** `git` está disponible, pero el entorno no cuenta con repositorio `.git` inicializado ni CLI `gh` autenticada. No es posible crear directamente el repositorio privado `blueorb14/Research-Hub` desde esta sesión sin autorización del usuario en el panel GitHub de AI Studio.
+- **GitHub / Git:** `git` está disponible, pero el entorno no cuenta con repositorio `.git` inicializado ni CLI `gh` autenticada. Una consulta HTTP sin autenticar a `https://api.github.com/repos/blueorb14/Investigador` devolvió `HTTP 404` (repositorio privado o pendiente de acceso), por lo que no es posible publicar Releases directamente desde esta sesión.
 - **Hardware físico / ADB:** No hay emulador ni dispositivo Moto G52 conectado al contenedor; la verificación en hardware real queda pendiente por parte del propietario.
 
 ## Dependencias activas
