@@ -1,0 +1,6 @@
+{
+  "name": "Research Hub",
+  "description": "Aplicación Android local para crear, organizar, almacenar, importar y exportar investigaciones con soporte para formato RHUB, Markdown y comprobación de actualizaciones en GitHub.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

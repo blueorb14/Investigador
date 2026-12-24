@@ -1,0 +1,57 @@
+# Especificación del formato RHUB (v1.0)
+
+Un archivo `.rhub` es un contenedor **ZIP estándar** que agrupa una investigación completa y permite su portabilidad e importación segura sin depender de servicios en la nube.
+
+## Estructura inicial
+
+```text
+investigacion.rhub (ZIP)
+├── manifest.json       # Metadatos principales y estructura del documento
+├── investigation.md    # Documento legible en Markdown (5 secciones)
+├── sources.json        # Listado detallado de fuentes y estados de extracción/verificación
+└── metadata/
+    └── info.json       # Información del generador y fecha ISO de exportación
+```
+
+## Extensiones previstas (sin implementar en 0.1)
+
+El manifiesto reserva el arreglo `futureExtensions` para admitir sin romper compatibilidad:
+- `images/`
+- `tables/`
+- `code/`
+- `attachments/`
+- `history/`
+
+## Esquema de `manifest.json`
+
+| Campo | Tipo | Descripción |
+| --- | --- | --- |
+| `format` | String | Siempre `"RHUB"`. |
+| `formatVersion` | String | Versión del esquema (`"1.0"`). |
+| `appVersion` | String | Versión completa de la app (`"0.1.0.0.0.2026"`). |
+| `appPublicVersion` | String | Versión pública (`"0.1"`). |
+| `researchId` | String | Identificador único UUID original. |
+| `title` | String | Título de la investigación. |
+| `queryDescription` | String | Descripción principal de qué se investigó. |
+| `expectedResults` | String | Resultados esperados (opcional). |
+| `status` | String | `PENDING`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED` o `ERROR`. |
+| `progressPercent` | Int | Progreso entre `0` y `100`. |
+| `createdAt` / `updatedAt` / `exportedAt` | Long | Marcas de tiempo en milisegundos epoch UTC. |
+| `summary` | String | 1. Resumen breve. |
+| `development` | String | 3. Desarrollo textual. |
+| `supplementaryMaterial` | String | 4. Material complementario. |
+| `provisionalSynthesis` | String | 5. Síntesis provisional. |
+| `errorMessage` | String? | Último error registrado (si existe). |
+| `importedFrom` | String? | Origen de importación previa (si aplica). |
+| `sourceCount` | Int | Cantidad de fuentes en `sources.json`. |
+| `sections` | List\<String\> | Nombres ordenados de las 5 secciones. |
+| `entries` | Object | Rutas internas principales. |
+| `futureExtensions` | List\<String\> | Carpetas reservadas para versiones futuras. |
+
+## Reglas de seguridad al importar
+
+1. Se rechaza cualquier entrada ZIP con ruta absoluta (`/`, `\`, `C:\`), caracteres nulos o secuencias `..`.
+2. Se valida la ruta canónica contra un directorio raíz virtual para impedir ataques **Zip Slip**.
+3. Límite máximo de entradas: `64`.
+4. Límite máximo de tamaño total descomprimido: `10 MB`.
+5. No se ejecuta ni extrae código dinámico ni binarios.

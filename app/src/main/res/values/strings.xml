@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Research Hub</string>
+    <string name="nav_home">Inicio</string>
+    <string name="nav_new">Nueva</string>
+    <string name="nav_history">Historial</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_settings">Ajustes</string>
+</resources>
