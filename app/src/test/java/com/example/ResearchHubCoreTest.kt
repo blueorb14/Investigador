@@ -158,7 +158,7 @@ class ResearchHubCoreTest {
         assertTrue(renderedMd.contains("## 2. Fuentes"))
         assertTrue(renderedMd.contains("## 3. Desarrollo"))
         assertTrue(renderedMd.contains("## 4. Material complementario"))
-        assertTrue(renderedMd.contains("## 5. Síntesis provisional"))
+        assertTrue(renderedMd.contains("## 5. Síntesis final provisional"))
     }
 
     @Test

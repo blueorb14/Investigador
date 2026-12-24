@@ -63,10 +63,12 @@ class ResearchWorker(
                 VerificationStatus.UNVERIFIED
             },
             errorDetail = extraction.errorDetail,
-            contentMimeType = extraction.contentMimeType
+            contentMimeType = extraction.contentMimeType,
+            diagnostics = extraction.diagnostics
         )
 
         val isSuccess = extraction.status == SourceExtractionStatus.EXTRACTED
+        val supplementary = DocumentFormatter.buildSupplementaryMaterial(updatedSource)
         val updatedRecord = record.copy(
             title = if (record.title.isBlank() && extraction.title.isNotBlank()) {
                 extraction.title
@@ -80,6 +82,7 @@ class ResearchWorker(
             sources = listOf(updatedSource) + record.sources.drop(1),
             summary = DocumentFormatter.buildSummaryFromExtraction(record, updatedSource),
             development = if (isSuccess) extraction.extractedText else record.development,
+            supplementaryMaterial = supplementary.ifBlank { record.supplementaryMaterial },
             provisionalSynthesis = DocumentFormatter.buildProvisionalSynthesis(record, updatedSource)
         )
 

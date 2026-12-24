@@ -186,7 +186,8 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                         VerificationStatus.UNVERIFIED
                     },
                     errorDetail = result.errorDetail,
-                    contentMimeType = result.contentMimeType
+                    contentMimeType = result.contentMimeType,
+                    diagnostics = result.diagnostics
                 )
 
                 val newStatus = when (result.status) {
@@ -195,6 +196,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                     else -> ResearchStatus.ERROR
                 }
 
+                val supplementary = DocumentFormatter.buildSupplementaryMaterial(updatedSource)
                 val updatedRecord = latest.copy(
                     title = if (latest.title == "Investigación sin título" && result.title.isNotBlank()) {
                         result.title
@@ -212,6 +214,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                     } else {
                         latest.development
                     },
+                    supplementaryMaterial = supplementary.ifBlank { latest.supplementaryMaterial },
                     provisionalSynthesis = DocumentFormatter.buildProvisionalSynthesis(
                         latest,
                         updatedSource

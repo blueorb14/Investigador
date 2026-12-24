@@ -4,30 +4,30 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 
 - **Propietario:** `blueorb14`
 - **Repositorio privado:** `blueorb14/Investigador` (`https://github.com/blueorb14/Investigador`)
-- **Versión pública:** `0.1`
-- **Versión completa:** `0.1.0.0.0.2026`
-- **versionCode:** `1`
+- **Versión pública:** `0.1.1`
+- **Versión completa:** `0.1.1.0.0.2026`
+- **versionCode:** `2`
 - **applicationId:** `com.aistudio.researchhub.bhxkrn`
 - **Idioma de interfaz:** Español
 - **Dispositivo prioritario:** Motorola Moto G52 (Android 13, ARM64, Snapdragon 680, 6 GB RAM)
 - **minSdk / targetSdk / compileSdk:** 24 / 37 / 37
 
-## Funcionalidades implementadas (0.1)
+## Funcionalidades implementadas (0.1.1)
 
-1. **Interfaz de 5 secciones** (`Inicio`, `Nueva`, `Historial`, `Biblioteca`, `Ajustes`) + vista detallada del documento estructurado en 5 apartados obligatorios.
-2. **Creación y almacenamiento local con Room**: crear, consultar, editar, filtrar, eliminar con confirmación y recuperar investigaciones tras cerrar la aplicación. Sin `fallbackToDestructiveMigration()`.
-3. **Extracción real de URLs HTTP/HTTPS** (`OkHttp` + `Jsoup`): validación estricta de esquema, redirecciones, código HTTP, detección honesta de errores (red, tiempo de espera, 401/403/404/429/5xx, contenido vacío, páginas protegidas y SPA que requieren JavaScript) y cancelación real.
-4. **Distinción entre extracción y verificación**: ninguna fuente descargada se marca como verificada automáticamente; la síntesis se etiqueta siempre como provisional.
-5. **Formato propio `.rhub` (ZIP)** con `manifest.json`, `investigation.md`, `sources.json` y `metadata/info.json`. Importación protegida contra **Zip Slip**, rutas absolutas y descompresión excesiva.
+1. **Interfaz de 5 secciones** (`Inicio` como panel principal con tarjeta de última investigación y actividad reciente, `Nueva` exclusivamente para crear desde cero, `Historial`, `Biblioteca`, `Ajustes`) + vista detallada del documento estructurado en 5 apartados (`Resumen breve`, `Fuentes`, `Desarrollo`, `Material complementario`, `Síntesis final provisional`).
+2. **Creación y almacenamiento local con Room (esquema v2)**: crear, consultar, editar, filtrar, eliminar con confirmación y recuperar investigaciones tras cerrar la aplicación. Incluye migración explícita no destructiva `MIGRATION_1_2` (`extraction_diagnostics_json` en `sources`). Sin `fallbackToDestructiveMigration()`.
+3. **Extracción real y estructurada de URLs HTTP/HTTPS** (`OkHttp` + `Jsoup` + `ContentContainerSelector` + `StructuredContentParser`): selección de contenedor principal (MediaWiki/`cppreference`, documentación técnica, `article`/`main`), limpieza de ruido de navegación/cuenta, preservación de encabezados, listas anidadas, bloques de código con indentación, tablas estándar y tablas de sintaxis MediaWiki, detección honesta de errores (red, tiempo de espera, 401/403/404/429/5xx, contenido vacío, protecciones, autenticación y SPA dependientes de JavaScript) y cancelación real.
+4. **Diagnóstico verificable y distinción entre extracción y verificación**: conteo real de elementos extraídos, descartados y no procesables, más advertencias de encabezados vacíos o extracción potencialmente incompleta. Ninguna fuente descargada se marca como verificada automáticamente.
+5. **Formato propio `.rhub` (ZIP)** con `manifest.json`, `investigation.md`, `sources.json` (con `diagnostics` opcional compatible con paquetes v1.0) y `metadata/info.json`. Importación protegida contra **Zip Slip**, rutas absolutas y descompresión excesiva.
 6. **Exportación e importación**: exportar `.md` y `.rhub` (SAF sin permisos de almacenamiento), copiar al portapapeles, compartir mediante Android Sharesheet (`FileProvider`), e importar `.rhub`, `.md`, `.json` y `.txt`.
 7. **Comprobador de actualizaciones en GitHub Releases**: almacenamiento cifrado del token personal con **Android Keystore (AES-256-GCM)**, validación real contra `blueorb14/Investigador`, comparador de versión de 6 segmentos y borrado de credenciales.
    - *Nota de cumplimiento (Google Play Creator Program):* no se declara `REQUEST_INSTALL_PACKAGES` ni se instalan APKs desde dentro de la app; al detectar una versión más reciente se abre el enlace oficial de la release con `Intent.ACTION_VIEW`.
 
 ## Estructura del proyecto
 
-- `app/src/main/java/com/example/model/` — Modelos de dominio y estados.
-- `app/src/main/java/com/example/data/` — Entidades Room, DAO, base de datos y repositorio.
-- `app/src/main/java/com/example/engine/` — `UrlValidator`, `UrlExtractor` y `ResearchWorker` (WorkManager).
+- `app/src/main/java/com/example/model/` — Modelos de dominio, estados y `ExtractionDiagnostics`.
+- `app/src/main/java/com/example/data/` — Entidades Room, DAO, base de datos (v2 + `MIGRATION_1_2`) y repositorio.
+- `app/src/main/java/com/example/engine/` — `UrlValidator`, `ContentContainerSelector`, `StructuredContentParser`, `UrlExtractor` y `ResearchWorker` (WorkManager).
 - `app/src/main/java/com/example/io/` — `DocumentFormatter`, `RhubModels`, `RhubFormatManager`, `TextImportManager`, `ShareHelper`.
 - `app/src/main/java/com/example/updater/` — `VersionComparator`, `SecureTokenStore`, `GitHubReleaseModels`, `GitHubUpdateClient`.
 - `app/src/main/java/com/example/ui/` — Tema Material 3 (`Source Serif 4`, `Plus Jakarta Sans`, `JetBrains Mono`), `ResearchViewModel`, navegación y pantallas Compose.
@@ -57,3 +57,4 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 - [docs/RHUB_FORMAT.md](docs/RHUB_FORMAT.md)
 - [docs/DISTRIBUCION.md](docs/DISTRIBUCION.md)
 - [docs/IMPLEMENTATION_REPORT_0.1.md](docs/IMPLEMENTATION_REPORT_0.1.md)
+- [docs/IMPLEMENTATION_REPORT_0.1.1.md](docs/IMPLEMENTATION_REPORT_0.1.1.md)

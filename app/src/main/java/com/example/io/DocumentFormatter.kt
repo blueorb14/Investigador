@@ -26,14 +26,34 @@ object DocumentFormatter {
     fun buildSummaryFromExtraction(record: ResearchRecord, source: ResearchSource): String {
         return when (source.extractionStatus) {
             SourceExtractionStatus.EXTRACTED -> {
+                val diag = source.diagnostics
+                val titlePart = if (source.title.isNotBlank()) " de «${source.title}»" else ""
+                val structurePart = if (diag != null) {
+                    buildString {
+                        append(" Contenedor detectado: ${diag.contentSourceKind} (${diag.selectedContainer}). ")
+                        append(
+                            "Elementos extraídos: ${diag.headingsCount} encabezados, " +
+                                "${diag.paragraphsCount} párrafos, ${diag.listItemsCount} ítems de lista, " +
+                                "${diag.codeBlocksCount} bloques de código, ${diag.tablesCount} tablas. "
+                        )
+                        if (diag.discardedElementsCount > 0) {
+                            append("Elementos descartados por limpieza: ${diag.discardedElementsCount}. ")
+                        }
+                        if (diag.potentiallyIncomplete) {
+                            append("Advertencia: la extracción podría estar incompleta (HTTP ${source.httpStatusCode ?: "?"} no garantiza completitud). ")
+                        }
+                    }
+                } else {
+                    " "
+                }
                 val snippet = source.extractedContent
+                    .replace(Regex("```[a-z]*"), "")
                     .replace(Regex("\\s+"), " ")
                     .trim()
-                    .take(280)
-                val titlePart = if (source.title.isNotBlank()) " de «${source.title}»" else ""
-                "Se extrajo contenido textual$titlePart (${source.extractedContent.length} caracteres). " +
-                    "Estado de verificación: solo extraído, no contrastado. Vista previa: $snippet" +
-                    if (source.extractedContent.length > 280) "…" else ""
+                    .take(240)
+                "Se extrajo contenido estructurado$titlePart (${source.extractedContent.length} caracteres).$structurePart" +
+                    "Estado: solo extraído (no verificado). Vista previa: $snippet" +
+                    if (source.extractedContent.length > 240) "…" else ""
             }
             else -> {
                 "No fue posible extraer contenido útil de la fuente (${source.extractionStatus.label}). " +
@@ -42,16 +62,56 @@ object DocumentFormatter {
         }
     }
 
+    fun buildSupplementaryMaterial(source: ResearchSource): String {
+        val diag = source.diagnostics ?: return ""
+        if (diag.extractedLinks.isEmpty() && diag.extractedImages.isEmpty() && diag.unprocessedNotes.isEmpty()) {
+            return ""
+        }
+        return buildString {
+            if (diag.extractedLinks.isNotEmpty()) {
+                appendLine("### Enlaces relevantes encontrados en el contenido (${diag.extractedLinks.size})")
+                diag.extractedLinks.forEach { link ->
+                    appendLine("- [${link.text}](${link.url})")
+                }
+                appendLine()
+            }
+            if (diag.extractedImages.isNotEmpty()) {
+                appendLine("### Imágenes y descripciones detectadas (${diag.extractedImages.size})")
+                diag.extractedImages.forEach { img ->
+                    val desc = img.caption?.takeIf { it.isNotBlank() } ?: img.alt
+                    appendLine("- $desc — ${img.url}")
+                }
+                appendLine()
+            }
+            if (diag.unprocessedNotes.isNotEmpty()) {
+                appendLine("### Elementos no procesables")
+                diag.unprocessedNotes.forEach { note ->
+                    appendLine("- $note")
+                }
+            }
+        }.trim()
+    }
+
     fun buildProvisionalSynthesis(record: ResearchRecord, source: ResearchSource): String {
         return when (source.extractionStatus) {
             SourceExtractionStatus.EXTRACTED -> {
-                "Síntesis provisional (no verificada): la fuente consultada aportó ${source.extractedContent.length} caracteres " +
-                    "de texto extraído el ${formatDateTime(source.consultedAt)}. " +
-                    "Este contenido no ha sido contrastado automáticamente con otras fuentes ni validado en su veracidad; " +
-                    "revísalo antes de considerarlo definitivo."
+                val diag = source.diagnostics
+                val warningsPart = if (diag != null && diag.warnings.isNotEmpty()) {
+                    " Se registraron ${diag.warnings.size} advertencia(s) de extracción que conviene revisar en el apartado Fuentes."
+                } else {
+                    ""
+                }
+                val incompleteNote = if (diag?.potentiallyIncomplete == true) {
+                    " El contenido está marcado como potencialmente incompleto."
+                } else {
+                    ""
+                }
+                "Síntesis final provisional (no verificada): página accesible e identificada, con ${source.extractedContent.length} caracteres " +
+                    "extraídos el ${formatDateTime(source.consultedAt)}.$incompleteNote$warningsPart " +
+                    "La información proviene únicamente de la fuente extraída; no ha sido contrastada ni validada en su veracidad."
             }
             else -> {
-                "Síntesis provisional: sin contenido extraído suficiente para redactar conclusiones " +
+                "Síntesis final provisional: sin contenido extraído suficiente para redactar conclusiones " +
                     "(${source.extractionStatus.label})."
             }
         }
@@ -101,6 +161,37 @@ object DocumentFormatter {
                 if (!source.errorDetail.isNullOrBlank()) {
                     appendLine("- **Detalle de incidencia:** ${source.errorDetail}")
                 }
+                source.diagnostics?.let { diag ->
+                    appendLine()
+                    appendLine("#### Diagnóstico de extracción")
+                    appendLine("- **Tipo detectado:** ${diag.contentSourceKind} (`${diag.selectedContainer}`)")
+                    appendLine(
+                        "- **Estructura extraída:** ${diag.headingsCount} encabezados · " +
+                            "${diag.paragraphsCount} párrafos · ${diag.listItemsCount} ítems de lista · " +
+                            "${diag.codeBlocksCount} bloques de código · ${diag.tablesCount} tablas · " +
+                            "${diag.blockquotesCount} citas"
+                    )
+                    appendLine(
+                        "- **Material y limpieza:** ${diag.relevantLinksCount} enlaces relevantes · " +
+                            "${diag.imagesWithAltCount} imágenes con descripción · " +
+                            "${diag.discardedElementsCount} elementos descartados · " +
+                            "${diag.unprocessedElementsCount} no procesables"
+                    )
+                    if (diag.potentiallyIncomplete) {
+                        appendLine("- **Integridad:** Potencialmente incompleta (HTTP ${source.httpStatusCode ?: "?"} no garantiza extracción completa).")
+                    }
+                    if (diag.discardedCategories.isNotEmpty()) {
+                        appendLine("- **Categorías descartadas:** ${diag.discardedCategories.joinToString(", ")}")
+                    }
+                    if (diag.warnings.isNotEmpty()) {
+                        appendLine("- **Advertencias:**")
+                        diag.warnings.forEach { w -> appendLine("  - $w") }
+                    }
+                    if (diag.unprocessedNotes.isNotEmpty()) {
+                        appendLine("- **No procesados:**")
+                        diag.unprocessedNotes.forEach { n -> appendLine("  - $n") }
+                    }
+                }
                 appendLine()
             }
         }
@@ -132,16 +223,16 @@ object DocumentFormatter {
         appendLine()
         appendLine(
             record.supplementaryMaterial.ifBlank {
-                "Sin material complementario registrado en esta versión."
+                "No se recuperó material complementario adicional (enlaces relevantes o imágenes con descripción)."
             }
         )
         appendLine()
 
-        appendLine("## 5. Síntesis provisional")
+        appendLine("## 5. Síntesis final provisional")
         appendLine()
         appendLine(
             record.provisionalSynthesis.ifBlank {
-                "Síntesis provisional pendiente de revisión por parte del usuario."
+                "Síntesis final provisional pendiente de revisión por parte del usuario."
             }
         )
         appendLine()

@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ResearchEntity::class, SourceEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class ResearchDatabase : RoomDatabase() {
@@ -22,11 +22,19 @@ abstract class ResearchDatabase : RoomDatabase() {
         private var instance: ResearchDatabase? = null
 
         /**
-         * Plantilla de migraciones explícitas.
-         * Regla del proyecto: nunca usar fallbackToDestructiveMigration() para
-         * evitar la pérdida de investigaciones del usuario al actualizar la app.
+         * Migración explícita no destructiva v1 -> v2:
+         * añade la columna opcional extraction_diagnostics_json en la tabla sources
+         * conservando todas las investigaciones y fuentes existentes del usuario.
          */
-        val ALL_MIGRATIONS: Array<Migration> = emptyArray()
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE sources ADD COLUMN extraction_diagnostics_json TEXT DEFAULT NULL"
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
 
         fun getInstance(context: Context): ResearchDatabase {
             return instance ?: synchronized(this) {
@@ -41,13 +49,4 @@ abstract class ResearchDatabase : RoomDatabase() {
             }
         }
     }
-}
-
-/**
- * Ejemplo documentado de migración futura no destructiva (referencia v1 -> v2):
- * object Migration1To2 : Migration(1, 2) { override fun migrate(db: SupportSQLiteDatabase) { ... } }
- */
-@Suppress("unused")
-private fun interface MigrationPlaceholder {
-    fun migrate(db: SupportSQLiteDatabase)
 }

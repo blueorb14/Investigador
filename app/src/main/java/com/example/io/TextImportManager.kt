@@ -66,9 +66,11 @@ class TextImportManager(
             val supplementary = extractMarkdownSection(content, "4. Material complementario")
                 ?: extractMarkdownSection(content, "Material complementario")
                 ?: ""
-            val synthesis = extractMarkdownSection(content, "5. Síntesis provisional")
+            val synthesis = extractMarkdownSection(content, "5. Síntesis final provisional")
+                ?: extractMarkdownSection(content, "5. Síntesis provisional")
+                ?: extractMarkdownSection(content, "Síntesis final provisional")
                 ?: extractMarkdownSection(content, "Síntesis provisional")
-                ?: "Síntesis provisional no incluida en el archivo importado."
+                ?: "Síntesis final provisional no incluida en el archivo importado."
 
             val extractedUrls = Regex("https?://[^\\s)>\"']+")
                 .findAll(content)

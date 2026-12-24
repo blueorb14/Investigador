@@ -68,7 +68,8 @@ data class ResearchSource(
     val verificationStatus: VerificationStatus = VerificationStatus.EXTRACTED_ONLY,
     val errorDetail: String? = null,
     val localAttachmentPath: String? = null,
-    val contentMimeType: String? = null
+    val contentMimeType: String? = null,
+    val diagnostics: ExtractionDiagnostics? = null
 )
 
 data class ResearchRecord(

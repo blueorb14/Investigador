@@ -1,6 +1,7 @@
 package com.example.engine
 
 import com.example.AppInfo
+import com.example.model.ExtractionDiagnostics
 import com.example.model.SourceExtractionStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,8 @@ data class ExtractionResult(
     val contentMimeType: String?,
     val status: SourceExtractionStatus,
     val errorDetail: String?,
-    val consultedAt: Long = System.currentTimeMillis()
+    val consultedAt: Long = System.currentTimeMillis(),
+    val diagnostics: ExtractionDiagnostics? = null
 )
 
 class UrlExtractor(
@@ -154,6 +156,7 @@ class UrlExtractor(
                             errorDetail = "El archivo de texto está vacío."
                         )
                     } else {
+                        val lineCount = trimmed.lines().count { it.isNotBlank() }
                         ExtractionResult(
                             originalUrl = valid.normalizedUrl,
                             finalUrl = finalUrl,
@@ -162,7 +165,13 @@ class UrlExtractor(
                             httpStatusCode = code,
                             contentMimeType = mimeOnly,
                             status = SourceExtractionStatus.EXTRACTED,
-                            errorDetail = null
+                            errorDetail = null,
+                            diagnostics = ExtractionDiagnostics(
+                                contentSourceKind = "Texto plano",
+                                selectedContainer = mimeOnly,
+                                paragraphsCount = lineCount,
+                                extractedChars = trimmed.length
+                            )
                         )
                     }
                 }
@@ -278,24 +287,17 @@ class UrlExtractor(
             lowerHtml.contains("just a moment...") ||
             lowerHtml.contains("attention required! | cloudflare")
         val hasPasswordForm = doc.select("input[type=password]").isNotEmpty()
+        val isJsHint = hasSpaMarkers || mentionsJsRequired
 
-        // Strip non-content elements
-        doc.select("script, style, noscript, iframe, svg, canvas, nav, footer, header, form, button, aside")
-            .remove()
-
-        val mainNode = doc.selectFirst("article")
-            ?: doc.selectFirst("main")
-            ?: doc.selectFirst("[role=main]")
-            ?: doc.body()
-
-        val extractedBody = mainNode?.let { extractStructuredText(it) }.orEmpty()
-        val combinedText = buildString {
-            if (metaDescription.isNotBlank() && !extractedBody.contains(metaDescription.take(60))) {
-                append(metaDescription)
-                if (extractedBody.isNotBlank()) append("\n\n")
-            }
-            append(extractedBody)
-        }.trim().take(AppInfo.MAX_EXTRACTED_TEXT_CHARS)
+        val selection = ContentContainerSelector.selectAndClean(doc, finalUrl ?: originalUrl)
+        val parsed = StructuredContentParser.parse(
+            selection = selection,
+            baseUrl = finalUrl ?: originalUrl,
+            metaDescription = metaDescription,
+            requiresDynamicJsHint = isJsHint
+        )
+        val combinedText = parsed.markdown
+        val diagnostics = parsed.diagnostics
 
         if (mentionsCaptchaOrProtection && combinedText.length < 400) {
             return ExtractionResult(
@@ -306,7 +308,11 @@ class UrlExtractor(
                 httpStatusCode = httpStatusCode,
                 contentMimeType = mimeType,
                 status = SourceExtractionStatus.BLOCKED_OR_PROTECTED,
-                errorDetail = "La página parece protegida contra extracción automática (verificación o cortafuegos). No se ha eludido ninguna protección."
+                errorDetail = "La página parece protegida contra extracción automática (verificación o cortafuegos). No se ha eludido ninguna protección.",
+                diagnostics = diagnostics.copy(
+                    potentiallyIncomplete = true,
+                    warnings = diagnostics.warnings + "Se detectó un posible desafío de protección anti-bot."
+                )
             )
         }
 
@@ -319,12 +325,16 @@ class UrlExtractor(
                 httpStatusCode = httpStatusCode,
                 contentMimeType = mimeType,
                 status = SourceExtractionStatus.REQUIRES_AUTH,
-                errorDetail = "La página parece requerir inicio de sesión o autenticación para consultar su contenido."
+                errorDetail = "La página parece requerir inicio de sesión o autenticación para consultar su contenido.",
+                diagnostics = diagnostics.copy(
+                    potentiallyIncomplete = true,
+                    warnings = diagnostics.warnings + "Se detectó un formulario de inicio de sesión."
+                )
             )
         }
 
         if (combinedText.isBlank()) {
-            val isJsLikely = hasSpaMarkers || mentionsJsRequired || scriptCount >= 2
+            val isJsLikely = isJsHint || scriptCount >= 2
             return ExtractionResult(
                 originalUrl = originalUrl,
                 finalUrl = finalUrl,
@@ -341,11 +351,20 @@ class UrlExtractor(
                     "No se encontró texto estático. Es probable que el contenido dependa de JavaScript y requiera un navegador completo."
                 } else {
                     "La página se descargó pero no contiene texto extraíble."
-                }
+                },
+                diagnostics = diagnostics.copy(
+                    potentiallyIncomplete = true,
+                    requiresDynamicJs = isJsLikely,
+                    warnings = diagnostics.warnings + if (isJsLikely) {
+                        "No se recuperó contenido estático; probable dependencia de JavaScript."
+                    } else {
+                        "HTTP 200 recibido pero el contenedor principal no contenía texto."
+                    }
+                )
             )
         }
 
-        if (combinedText.length < 120 && (hasSpaMarkers || mentionsJsRequired)) {
+        if (combinedText.length < 180 && isJsHint) {
             return ExtractionResult(
                 originalUrl = originalUrl,
                 finalUrl = finalUrl,
@@ -354,7 +373,12 @@ class UrlExtractor(
                 httpStatusCode = httpStatusCode,
                 contentMimeType = mimeType,
                 status = SourceExtractionStatus.JS_REQUIRED,
-                errorDetail = "Solo se encontró un fragmento mínimo de texto; el contenido principal probablemente depende de JavaScript."
+                errorDetail = "Solo se encontró un fragmento mínimo de texto; el contenido principal probablemente depende de JavaScript.",
+                diagnostics = diagnostics.copy(
+                    potentiallyIncomplete = true,
+                    requiresDynamicJs = true,
+                    warnings = diagnostics.warnings + "Contenido parcialmente recuperable: se conservó el texto estático disponible, pero faltaría contenido dinámico (JS)."
+                )
             )
         }
 
@@ -366,34 +390,9 @@ class UrlExtractor(
             httpStatusCode = httpStatusCode,
             contentMimeType = mimeType,
             status = SourceExtractionStatus.EXTRACTED,
-            errorDetail = null
+            errorDetail = null,
+            diagnostics = diagnostics
         )
-    }
-
-    private fun extractStructuredText(element: org.jsoup.nodes.Element): String {
-        val blocks = element.select("h1, h2, h3, h4, p, li, blockquote, pre")
-        if (blocks.isEmpty()) {
-            return element.text().trim()
-        }
-        val seen = LinkedHashSet<String>()
-        val result = StringBuilder()
-        for (block in blocks) {
-            val tag = block.tagName().lowercase()
-            val text = block.text().trim()
-            if (text.length < 3 || !seen.add(text)) continue
-            when (tag) {
-                "h1", "h2" -> result.append("\n## ").append(text).append("\n\n")
-                "h3", "h4" -> result.append("\n### ").append(text).append("\n\n")
-                "li" -> result.append("- ").append(text).append('\n')
-                "blockquote" -> result.append("> ").append(text).append("\n\n")
-                else -> result.append(text).append("\n\n")
-            }
-            if (result.length >= AppInfo.MAX_EXTRACTED_TEXT_CHARS) break
-        }
-        return result.toString()
-            .replace(Regex("\n{3,}"), "\n\n")
-            .trim()
-            .ifEmpty { element.text().trim() }
     }
 
     private fun isSupportedTextMime(mime: String): Boolean {

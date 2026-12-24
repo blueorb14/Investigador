@@ -2,6 +2,7 @@ package com.example.data
 
 import androidx.room.Embedded
 import androidx.room.Relation
+import com.example.model.ExtractionDiagnostics
 import com.example.model.ResearchRecord
 import com.example.model.ResearchSource
 import com.example.model.ResearchStatus
@@ -50,7 +51,8 @@ fun SourceEntity.toDomain(): ResearchSource = ResearchSource(
     verificationStatus = VerificationStatus.fromName(verificationStatus),
     errorDetail = errorDetail,
     localAttachmentPath = localAttachmentPath,
-    contentMimeType = contentMimeType
+    contentMimeType = contentMimeType,
+    diagnostics = ExtractionDiagnostics.fromJson(extractionDiagnosticsJson)
 )
 
 fun ResearchRecord.toEntity(): ResearchEntity = ResearchEntity(
@@ -84,5 +86,6 @@ fun ResearchSource.toEntity(): SourceEntity = SourceEntity(
     verificationStatus = verificationStatus.name,
     errorDetail = errorDetail,
     localAttachmentPath = localAttachmentPath,
-    contentMimeType = contentMimeType
+    contentMimeType = contentMimeType,
+    extractionDiagnosticsJson = diagnostics?.toJson()
 )

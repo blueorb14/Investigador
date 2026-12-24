@@ -3,12 +3,14 @@
 - **Repositorio objetivo:** `https://github.com/blueorb14/Investigador` (privado)
 - **Ruta directa a Releases:** `https://github.com/blueorb14/Investigador/releases`
 - **Paquete (`applicationId`):** `com.aistudio.researchhub.bhxkrn`
-- **Versión pública / interna:** `0.1` / `0.1.0.0.0.2026`
-- **versionCode:** `1`
-- **Archivo generado localmente:** `dist/ResearchHub-v0.1-debug.apk` (copia verificada de `app/build/outputs/apk/debug/app-debug.apk`)
-- **Tamaño exacto:** `22506935` bytes (`22 MB` aprox.)
-- **SHA-256:** `c515bf15d756073cbf793f6dd50dfb68b4c3d1c82708c0a981159faf30158d4b`
-- **Firma:** Debug (`CN=Android Debug, O=Android, C=US`, esquema APK Signature Scheme v2, SHA-256 cert `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`) — **NO es una firma Release de distribución.**
+- **Versión pública / interna actual:** `0.1.1` / `0.1.1.0.0.2026`
+- **versionCode:** `2`
+- **Archivo generado localmente:** `dist/ResearchHub-v0.1.1-debug.apk` (copia verificada de `app/build/outputs/apk/debug/app-debug.apk`)
+- **Tamaño exacto:** `22342276` bytes (`21.3 MiB` / `22.3 MB` aprox.)
+- **SHA-256:** `07bc88ca94b5e3e965ab6000ac96e4eae83594229c482eed21d7d20515163956`
+- **Firma:** Debug (`CN=Android Debug, O=Android, C=US`, esquema APK Signature Scheme v2, SHA-256 cert `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`) — **NO es una firma Release de distribución.** *(Misma clave Debug que v0.1, por lo que instalar encima de v0.1 conserva los datos mediante `MIGRATION_1_2`.)*
+- **Estado de publicación en GitHub:** **No publicado desde este entorno** (sin credenciales/CLI `gh` y sin `.git` conectado).
+- **Respaldo histórico v0.1 conservado:** `dist/ResearchHub-v0.1-debug.apk` (`22506935` bytes, SHA-256 `c515bf15d756073cbf793f6dd50dfb68b4c3d1c82708c0a981159faf30158d4b`, `versionCode = 1`).
 
 ---
 
@@ -16,14 +18,14 @@
 
 El proyecto incluye el workflow `.github/workflows/build-release-apk.yml`. Una vez subido el código a `blueorb14/Investigador`:
 
-1. **Opción A (etiqueta):** crea y sube una etiqueta `v0.1`:
+1. **Opción A (etiqueta):** crea y sube una etiqueta `v0.1.1`:
    ```bash
-   git tag v0.1
-   git push origin v0.1
+   git tag v0.1.1
+   git push origin v0.1.1
    ```
-2. **Opción B (manual desde Actions):** ve a **Actions → Compilar y publicar APK Debug → Run workflow** y confirma el tag `v0.1`.
+2. **Opción B (manual desde Actions):** ve a **Actions → Compilar y publicar APK Debug → Run workflow** y confirma el tag `v0.1.1`.
 
-El workflow ejecuta las pruebas (`:app:testDebugUnitTest`), compila el APK Debug, calcula su SHA-256, publica la **GitHub Release** con `ResearchHub-v0.1-debug.apk` adjunto y guarda un Artifact de respaldo por 30 días. Nunca sube keystores privados ni el APK al árbol de código de Git.
+El workflow ejecuta las pruebas (`:app:testDebugUnitTest`), compila el APK Debug, calcula su SHA-256, publica la **GitHub Release** con `ResearchHub-v0.1.1-debug.apk` adjunto y guarda un Artifact de respaldo por 30 días. Nunca sube keystores privados ni el APK al árbol de código de Git.
 
 ---
 

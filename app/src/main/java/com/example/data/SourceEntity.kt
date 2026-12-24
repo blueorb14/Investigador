@@ -47,5 +47,7 @@ data class SourceEntity(
     @ColumnInfo(name = "local_attachment_path")
     val localAttachmentPath: String?,
     @ColumnInfo(name = "content_mime_type")
-    val contentMimeType: String?
+    val contentMimeType: String?,
+    @ColumnInfo(name = "extraction_diagnostics_json")
+    val extractionDiagnosticsJson: String? = null
 )

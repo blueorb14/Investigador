@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material3.Button
@@ -27,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,9 +40,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.AppInfo
 import com.example.engine.UrlValidationResult
 import com.example.engine.UrlValidator
 
+/**
+ * Espacio exclusivo para crear una investigación desde cero.
+ * Nunca muestra la investigación anterior ni el resumen del archivo.
+ */
 @Composable
 fun NewResearchScreen(
     onSaveAndExtract: (queryDescription: String, expectedResults: String, url: String) -> Unit,
@@ -55,6 +62,7 @@ fun NewResearchScreen(
         if (urlInput.isBlank()) null else UrlValidator.validate(urlInput)
     }
     val urlError = (urlValidation as? UrlValidationResult.Invalid)?.reason
+    val hasAnyInput = queryDescription.isNotBlank() || expectedResults.isNotBlank() || urlInput.isNotBlank()
 
     Column(
         modifier = modifier
@@ -63,17 +71,45 @@ fun NewResearchScreen(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = "Nueva investigación",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-                text = "Define tu consulta y añade una URL HTTP o HTTPS para descargar y extraer su contenido textual de forma real.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Nueva investigación",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Comienza un trabajo desde cero. Define el tema, los resultados esperados y opcionalmente una URL HTTP o HTTPS.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (hasAnyInput) {
+                TextButton(
+                    onClick = {
+                        queryDescription = ""
+                        expectedResults = ""
+                        urlInput = ""
+                        queryError = null
+                    },
+                    modifier = Modifier.testTag("new_clear_form_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Limpiar")
+                }
+            }
         }
 
         OutlinedTextField(
@@ -83,7 +119,7 @@ fun NewResearchScreen(
                 if (queryError != null && it.isNotBlank()) queryError = null
             },
             label = { Text("¿Qué deseas investigar? *") },
-            placeholder = { Text("Ejemplo: Comparativa de eficiencia energética en pantallas AMOLED...") },
+            placeholder = { Text("Ejemplo: Cómo funcionan los bucles while en C++...") },
             isError = queryError != null,
             supportingText = queryError?.let { msg -> { Text(msg) } },
             minLines = 3,
@@ -97,7 +133,7 @@ fun NewResearchScreen(
             value = expectedResults,
             onValueChange = { expectedResults = it },
             label = { Text("¿Qué resultados esperas obtener? (opcional)") },
-            placeholder = { Text("Ejemplo: Datos clave, fuentes consultables y puntos para contrastar...") },
+            placeholder = { Text("Ejemplo: Sintaxis, ejemplos de código, tablas comparativas...") },
             minLines = 2,
             maxLines = 5,
             modifier = Modifier
@@ -166,7 +202,7 @@ fun NewResearchScreen(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                if (urlInput.isNotBlank()) "Guardar y extraer URL" else "Guardar investigación"
+                if (urlInput.isNotBlank()) "Iniciar extracción y guardar" else "Guardar borrador local"
             )
         }
 
@@ -189,14 +225,13 @@ fun NewResearchScreen(
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Alcance de la versión 0.1",
+                        text = "Extracción disponible en v${AppInfo.PUBLIC_VERSION}",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Esta versión analiza únicamente páginas web accesibles (HTML o texto plano). " +
-                            "No elude autenticaciones, bloqueos ni contenido que dependa exclusivamente de JavaScript. " +
-                            "El modelo de datos ya está preparado para admitir documentos e imágenes en futuras versiones.",
+                        text = "Analiza páginas HTML y texto plano conservando encabezados, listas, bloques de código, tablas y diagnóstico de limpieza (incluyendo páginas MediaWiki y documentación técnica). " +
+                            "No elude autenticaciones ni ejecuta JavaScript completo. El soporte de PDF e imágenes con OCR está reservado para versiones futuras.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

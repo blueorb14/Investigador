@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,7 +58,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.io.DocumentFormatter
+import com.example.model.ExtractionDiagnostics
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.model.ResearchRecord
 import com.example.model.ResearchSource
 import com.example.model.ResearchStatus
@@ -425,10 +429,7 @@ fun ResearchDetailScreen(
 
             // Section 3: Desarrollo
             item {
-                DocumentSectionCard(
-                    number = "3",
-                    title = "Desarrollo",
-                    subtitle = "Texto extraído o redactado. Distínguelo del contenido contrastado.",
+                DevelopmentSectionCard(
                     body = record.development.ifBlank {
                         "Sin contenido extraído disponible para el desarrollo."
                     }
@@ -441,12 +442,12 @@ fun ResearchDetailScreen(
                     number = "4",
                     title = "Material complementario",
                     body = record.supplementaryMaterial.ifBlank {
-                        "Sin material complementario registrado."
+                        "No se recuperó material complementario adicional."
                     }
                 )
             }
 
-            // Section 5: Síntesis provisional
+            // Section 5: Síntesis final provisional
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -460,10 +461,10 @@ fun ResearchDetailScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SectionHeading(number = "5", title = "Síntesis provisional")
+                        SectionHeading(number = "5", title = "Síntesis final provisional")
                         Text(
                             text = record.provisionalSynthesis.ifBlank {
-                                "Síntesis provisional pendiente de revisión."
+                                "Síntesis final provisional pendiente de revisión."
                             },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface
@@ -622,6 +623,12 @@ private fun SourceDetailBlock(
                 color = MaterialTheme.colorScheme.error
             )
         }
+        source.diagnostics?.let { diag ->
+            DiagnosticsSummaryPanel(
+                diagnostics = diag,
+                httpStatusCode = source.httpStatusCode
+            )
+        }
         TextButton(
             onClick = { onOpenUrl(source.originalUrl) },
             modifier = Modifier.testTag("open_source_url_button")
@@ -629,6 +636,227 @@ private fun SourceDetailBlock(
             Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text("Abrir URL en navegador")
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsSummaryPanel(
+    diagnostics: ExtractionDiagnostics,
+    httpStatusCode: Int?
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("source_diagnostics_panel")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "Diagnóstico de extracción",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "${diagnostics.contentSourceKind} · Contenedor: ${diagnostics.selectedContainer}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = "Encabezados: ${diagnostics.headingsCount} · Párrafos: ${diagnostics.paragraphsCount} · Listas: ${diagnostics.listItemsCount} · " +
+                    "Código: ${diagnostics.codeBlocksCount} · Tablas: ${diagnostics.tablesCount} · Citas: ${diagnostics.blockquotesCount}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Enlaces: ${diagnostics.relevantLinksCount} · Imágenes con descripción: ${diagnostics.imagesWithAltCount} · " +
+                    "Descartados: ${diagnostics.discardedElementsCount} · No procesables: ${diagnostics.unprocessedElementsCount}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (diagnostics.potentiallyIncomplete) {
+                Text(
+                    text = "Advertencia: contenido potencialmente incompleto (HTTP ${httpStatusCode ?: "?"} no garantiza completitud).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+            if (diagnostics.discardedCategories.isNotEmpty()) {
+                Text(
+                    text = "Limpieza aplicada: ${diagnostics.discardedCategories.joinToString(", ")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            diagnostics.warnings.forEach { warning ->
+                Text(
+                    text = "• $warning",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+            diagnostics.unprocessedNotes.forEach { note ->
+                Text(
+                    text = "• $note",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+private sealed class ContentBlock {
+    data class Heading(val level: Int, val text: String) : ContentBlock()
+    data class Code(val language: String, val code: String) : ContentBlock()
+    data class TableBlock(val lines: List<String>) : ContentBlock()
+    data class Paragraph(val text: String) : ContentBlock()
+}
+
+private fun splitStructuredBlocks(markdown: String): List<ContentBlock> {
+    val result = mutableListOf<ContentBlock>()
+    val lines = markdown.lines()
+    var i = 0
+    val paraBuffer = mutableListOf<String>()
+
+    fun flushPara() {
+        val text = paraBuffer.joinToString("\n").trim()
+        if (text.isNotEmpty()) {
+            result.add(ContentBlock.Paragraph(text))
+        }
+        paraBuffer.clear()
+    }
+
+    while (i < lines.size) {
+        val line = lines[i]
+        val trimmed = line.trim()
+        when {
+            trimmed.startsWith("```") -> {
+                flushPara()
+                val lang = trimmed.removePrefix("```").trim()
+                val codeLines = mutableListOf<String>()
+                i++
+                while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                    codeLines.add(lines[i])
+                    i++
+                }
+                result.add(ContentBlock.Code(lang, codeLines.joinToString("\n")))
+            }
+            trimmed.startsWith("|") && trimmed.endsWith("|") -> {
+                flushPara()
+                val tableLines = mutableListOf<String>()
+                while (i < lines.size && lines[i].trim().startsWith("|")) {
+                    tableLines.add(lines[i].trim())
+                    i++
+                }
+                result.add(ContentBlock.TableBlock(tableLines))
+                continue
+            }
+            trimmed.startsWith("#### ") -> {
+                flushPara()
+                result.add(ContentBlock.Heading(4, trimmed.removePrefix("#### ").trim()))
+            }
+            trimmed.startsWith("### ") -> {
+                flushPara()
+                result.add(ContentBlock.Heading(3, trimmed.removePrefix("### ").trim()))
+            }
+            trimmed.startsWith("## ") -> {
+                flushPara()
+                result.add(ContentBlock.Heading(2, trimmed.removePrefix("## ").trim()))
+            }
+            trimmed.isEmpty() -> flushPara()
+            else -> paraBuffer.add(line)
+        }
+        i++
+    }
+    flushPara()
+    return result
+}
+
+@Composable
+private fun DevelopmentSectionCard(body: String) {
+    val blocks = remember(body) { splitStructuredBlocks(body) }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = MaterialTheme.shapes.large
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SectionHeading(number = "3", title = "Desarrollo")
+            Text(
+                text = "Contenido estructurado extraído o redactado. Distínguelo del contenido contrastado.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            blocks.forEach { block ->
+                when (block) {
+                    is ContentBlock.Heading -> Text(
+                        text = block.text,
+                        style = when (block.level) {
+                            2 -> MaterialTheme.typography.titleLarge
+                            3 -> MaterialTheme.typography.titleMedium
+                            else -> MaterialTheme.typography.titleSmall
+                        },
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    is ContentBlock.Code -> Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            if (block.language.isNotBlank()) {
+                                Text(
+                                    text = block.language.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+                            Text(
+                                text = block.code,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                            )
+                        }
+                    }
+                    is ContentBlock.TableBlock -> Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = block.lines.joinToString("\n"),
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.5.sp,
+                            lineHeight = 17.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        )
+                    }
+                    is ContentBlock.Paragraph -> Text(
+                        text = block.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
         }
     }
 }
@@ -661,7 +889,7 @@ private fun EditResearchDialog(
                 OutlinedTextField(value = summary, onValueChange = { summary = it }, label = { Text("1. Resumen breve") }, minLines = 2)
                 OutlinedTextField(value = development, onValueChange = { development = it }, label = { Text("3. Desarrollo") }, minLines = 3)
                 OutlinedTextField(value = supplementary, onValueChange = { supplementary = it }, label = { Text("4. Material complementario") }, minLines = 2)
-                OutlinedTextField(value = synthesis, onValueChange = { synthesis = it }, label = { Text("5. Síntesis provisional") }, minLines = 2)
+                OutlinedTextField(value = synthesis, onValueChange = { synthesis = it }, label = { Text("5. Síntesis final provisional") }, minLines = 2)
             }
         },
         confirmButton = {

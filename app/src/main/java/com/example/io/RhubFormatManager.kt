@@ -64,7 +64,8 @@ class RhubFormatManager(
                     verificationStatus = source.verificationStatus.name,
                     errorDetail = source.errorDetail,
                     localAttachmentPath = source.localAttachmentPath,
-                    contentMimeType = source.contentMimeType
+                    contentMimeType = source.contentMimeType,
+                    diagnostics = source.diagnostics
                 )
             }
         )
@@ -165,7 +166,8 @@ class RhubFormatManager(
                     verificationStatus = VerificationStatus.fromName(s.verificationStatus),
                     errorDetail = s.errorDetail,
                     localAttachmentPath = s.localAttachmentPath,
-                    contentMimeType = s.contentMimeType
+                    contentMimeType = s.contentMimeType,
+                    diagnostics = s.diagnostics
                 )
             }
 

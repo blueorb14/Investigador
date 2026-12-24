@@ -1,5 +1,6 @@
 package com.example.io
 
+import com.example.model.ExtractionDiagnostics
 import com.squareup.moshi.JsonClass
 
 /**
@@ -33,7 +34,7 @@ data class RhubManifest(
         "Fuentes",
         "Desarrollo",
         "Material complementario",
-        "Síntesis provisional"
+        "Síntesis final provisional"
     ),
     val entries: RhubEntriesIndex = RhubEntriesIndex(),
     val futureExtensions: List<String> = listOf(
@@ -67,7 +68,8 @@ data class RhubSourceEntry(
     val verificationStatus: String,
     val errorDetail: String? = null,
     val localAttachmentPath: String? = null,
-    val contentMimeType: String? = null
+    val contentMimeType: String? = null,
+    val diagnostics: ExtractionDiagnostics? = null
 )
 
 @JsonClass(generateAdapter = true)

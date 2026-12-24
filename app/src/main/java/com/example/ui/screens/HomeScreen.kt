@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
@@ -45,15 +46,23 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.AppInfo
 import com.example.R
+import com.example.io.DocumentFormatter
 import com.example.model.ResearchRecord
 import com.example.model.ResearchStatus
 import com.example.ui.ActiveTaskState
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ResearchCard
+import com.example.ui.components.ResearchStatusBadge
 
+/**
+ * Panel principal de la aplicación (Inicio).
+ * Conserva el lenguaje visual existente y se enfoca exclusivamente en:
+ * bienvenida, estado general, última investigación, actividad reciente y acceso a crear/importar.
+ */
 @Composable
 fun HomeScreen(
     researches: List<ResearchRecord>,
@@ -68,7 +77,8 @@ fun HomeScreen(
     val completedCount = researches.count { it.status == ResearchStatus.COMPLETED }
     val errorCount = researches.count { it.status == ResearchStatus.ERROR }
     val sourceCount = researches.sumOf { it.sources.size }
-    val recent = researches.take(4)
+    val latestResearch = researches.firstOrNull()
+    val previousActivity = if (researches.size > 1) researches.drop(1).take(3) else emptyList()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -76,7 +86,10 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            HeroBannerCard(onNewResearchClick = onNewResearchClick, onImportClick = onImportClick)
+            HeroBannerCard(
+                onNewResearchClick = onNewResearchClick,
+                onImportClick = onImportClick
+            )
         }
 
         if (activeTask != null) {
@@ -118,34 +131,12 @@ fun HomeScreen(
             }
         }
 
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Investigaciones recientes",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                if (researches.isNotEmpty()) {
-                    TextButton(
-                        onClick = onOpenHistory,
-                        modifier = Modifier.testTag("home_see_all_button")
-                    ) {
-                        Text("Ver todo")
-                    }
-                }
-            }
-        }
-
-        if (recent.isEmpty()) {
+        if (latestResearch == null) {
             item {
                 EmptyStatePanel(
                     icon = Icons.Outlined.LibraryBooks,
                     title = "Tu archivo está listo",
-                    message = "Crea tu primera investigación a partir de una URL o importa un archivo .rhub, .md, .json o .txt. Todo se guarda localmente en tu dispositivo.",
+                    message = "Todavía no hay investigaciones guardadas. Pulsa «Iniciar nueva investigación» o importa un archivo .rhub, .md, .json o .txt.",
                     action = {
                         Button(
                             onClick = onNewResearchClick,
@@ -157,21 +148,122 @@ fun HomeScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Crear investigación")
+                            Text("Iniciar nueva investigación")
                         }
                     }
                 )
             }
         } else {
-            items(recent, key = { it.id }) { record ->
-                ResearchCard(
-                    record = record,
-                    onClick = { onOpenResearch(record.id) }
-                )
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Última investigación",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    LatestResearchCard(
+                        record = latestResearch,
+                        onOpen = { onOpenResearch(latestResearch.id) }
+                    )
+                }
+            }
+
+            if (previousActivity.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Actividad reciente",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        TextButton(
+                            onClick = onOpenHistory,
+                            modifier = Modifier.testTag("home_see_all_button")
+                        ) {
+                            Text("Ver historial")
+                        }
+                    }
+                }
+
+                items(previousActivity, key = { it.id }) { record ->
+                    ResearchCard(
+                        record = record,
+                        onClick = { onOpenResearch(record.id) }
+                    )
+                }
             }
         }
 
         item { Spacer(modifier = Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun LatestResearchCard(
+    record: ResearchRecord,
+    onOpen: () -> Unit
+) {
+    Card(
+        onClick = onOpen,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_latest_research_card"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        shape = MaterialTheme.shapes.large
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ResearchStatusBadge(status = record.status)
+                Text(
+                    text = DocumentFormatter.formatDateTime(record.updatedAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = record.title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = record.summary.ifBlank { record.queryDescription },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                FilledTonalButton(
+                    onClick = onOpen,
+                    modifier = Modifier.testTag("home_continue_latest_button")
+                ) {
+                    Text("Consultar documento")
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -235,7 +327,7 @@ private fun HeroBannerCard(
                 )
 
                 Text(
-                    text = "Crea, analiza URLs, archiva y exporta tus investigaciones en formato RHUB o Markdown sin depender de la nube.",
+                    text = "Panel principal: consulta el estado de tu archivo local, retoma tu última investigación o inicia una nueva.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -253,7 +345,7 @@ private fun HeroBannerCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Nueva")
+                        Text("Nueva investigación")
                     }
                     FilledTonalButton(
                         onClick = onImportClick,

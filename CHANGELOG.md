@@ -2,6 +2,23 @@
 
 Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año`
 
+## [0.1.1.0.0.2026] — Versión pública `0.1.1` (versionCode `2`)
+
+### Mejorado
+- **Selección de contenedor y limpieza HTML (`ContentContainerSelector`):** reglas separadas para sitios MediaWiki/Wikipedia/`cppreference` (`#mw-content-text .mw-parser-output`, `#mw-content-text`, `#bodyContent`), documentación técnica (`.markdown-body`, `.theme-doc-markdown`, `.md-content__inner`, `.rst-content`) y contenedores semánticos (`article`, `main`, `[role=main]`). Eliminación de barras de navegación, cuenta y edición MediaWiki (`#mw-head`, `#mw-panel`, `#p-personal`, `#p-views`, `#catlinks`, `.printfooter`, `.mw-editsection`, `.t-navbar`, `#toc`, `.t-example-live-link`) preservando declaraciones y ejemplos técnicos.
+- **Extracción estructural (`StructuredContentParser`):** recorrido DOM en orden original conservando encabezados (`h1`–`h6` sin `[edit]`), párrafos con código/negrita inline, listas anidadas y numeradas, listas de definiciones (`dl`/`dt`/`dd`), citas (`blockquote`), bloques de código con indentación y saltos de línea intactos (incluyendo bloques GeSHi `.de1`/`.de2` y `.t-example`), tablas de sintaxis MediaWiki/`cppreference` (`table.t-sdsc-begin`/`table.t-dcl-begin`) y tablas HTML estándar convertidas a Markdown.
+- **Diagnóstico real sin puntuaciones artificiales (`ExtractionDiagnostics`):** conteo verificable de encabezados, párrafos, listas, bloques de código, tablas, citas, enlaces relevantes, imágenes con descripción, elementos descartados por categoría y elementos no procesables (`iframe`, `canvas`, `video`, `audio`, etc.), más advertencias por encabezados vacíos, truncamiento o dependencia parcial de JavaScript.
+- **Persistencia no destructiva (`Room` v1 → v2):** migración explícita `MIGRATION_1_2` que añade la columna opcional `extraction_diagnostics_json` en `sources` sin perder investigaciones previas.
+- **Documento y formato `.rhub`:** apartado 4 (`Material complementario`) alimentado con enlaces relevantes, descripciones de imágenes y notas de elementos no procesables; apartado 5 renombrado a `Síntesis final provisional` manteniendo compatibilidad al importar Markdown/RHUB heredados de v0.1.
+- **Separación funcional `Inicio` / `Nueva investigación`:** `Inicio` actúa como panel principal con tarjeta dedicada `Última investigación` y actividad reciente sin duplicación; `Nueva investigación` queda exclusivamente como espacio de creación desde cero con botón `Limpiar`.
+
+### Añadido
+- Pruebas automatizadas para las 7 categorías de extracción y migración real `MIGRATION_1_2` (`ExtractionUpgradeTest.kt` y `ResearchHubPersistenceTest.kt`).
+
+### Limitaciones conocidas
+- No incluye análisis de PDF, OCR de imágenes, interpretación visual de diagramas/fórmulas ni exportación a PDF (reservados para futuras actualizaciones).
+- La descarga directa en vivo de `en.cppreference.com` desde el entorno aislado de compilación devolvió `HTTP 403` (protección del sitio); la verificación de MediaWiki/`cppreference` se ejecutó con fixture HTML fiel a su estructura real.
+
 ## [0.1.0.0.0.2026] — Versión pública `0.1` (versionCode `1`)
 
 ### Añadido
