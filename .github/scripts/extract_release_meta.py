@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""
+Extrae metadatos reales desde app/build.gradle.kts, genera un tag único
+compatible con VersionComparator y construye build-metadata.json y las notas
+de GitHub Release sin valores escritos de forma fija.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import glob
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+def parse_gradle_config(gradle_path: Path) -> dict[str, str]:
+    text = gradle_path.read_text(encoding="utf-8")
+
+    def must_match(pattern: str, label: str) -> str:
+        m = re.search(pattern, text)
+        if not m:
+            raise ValueError(f"No se pudo encontrar {label} en {gradle_path}")
+        return m.group(1)
+
+    return {
+        "application_id": must_match(r'applicationId\s*=\s*"([^"]+)"', "applicationId"),
+        "version_code": must_match(r"versionCode\s*=\s*(\d+)", "versionCode"),
+        "version_name": must_match(r'versionName\s*=\s*"([^"]+)"', "versionName"),
+        "full_version": must_match(
+            r'buildConfigField\(\s*"String"\s*,\s*"FULL_VERSION"\s*,\s*"\\"([^"\\]+)\\""\s*\)',
+            "FULL_VERSION",
+        ),
+        "public_version": must_match(
+            r'buildConfigField\(\s*"String"\s*,\s*"PUBLIC_VERSION"\s*,\s*"\\"([^"\\]+)\\""\s*\)',
+            "PUBLIC_VERSION",
+        ),
+        "github_owner": must_match(
+            r'buildConfigField\(\s*"String"\s*,\s*"GITHUB_OWNER"\s*,\s*"\\"([^"\\]+)\\""\s*\)',
+            "GITHUB_OWNER",
+        ),
+        "github_repo": must_match(
+            r'buildConfigField\(\s*"String"\s*,\s*"GITHUB_REPO"\s*,\s*"\\"([^"\\]+)\\""\s*\)',
+            "GITHUB_REPO",
+        ),
+        "min_sdk": must_match(r"minSdk\s*=\s*(\d+)", "minSdk"),
+        "target_sdk": must_match(r"targetSdk\s*=\s*(\d+)", "targetSdk"),
+    }
+
+
+def get_git_info() -> dict[str, str]:
+    def run_git(args: list[str]) -> str:
+        try:
+            out = subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL, text=True)
+            return out.strip()
+        except Exception:
+            return ""
+
+    sha = run_git(["rev-parse", "--short=7", "HEAD"]) or os.environ.get("GITHUB_SHA", "")[:7] or "local"
+    subject = run_git(["log", "-1", "--pretty=%s"]) or "Compilación local sin historial git"
+    branch = run_git(["rev-parse", "--abbrev-ref", "HEAD"]) or os.environ.get("GITHUB_REF_NAME", "local")
+    return {"short_sha": sha, "commit_subject": subject, "branch": branch}
+
+
+def collect_test_summary(results_dir: Path) -> dict[str, int]:
+    totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+    for xml_file in sorted(glob.glob(str(results_dir / "*.xml"))):
+        try:
+            root = ET.parse(xml_file).getroot()
+            for key in totals:
+                totals[key] += int(root.attrib.get(key, 0))
+        except Exception:
+            continue
+    return totals
+
+
+def compute_sha256(file_path: Path) -> str:
+    h = hashlib.sha256()
+    with file_path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_github_output(values: dict[str, str]) -> None:
+    gh_out = os.environ.get("GITHUB_OUTPUT")
+    if not gh_out:
+        return
+    with open(gh_out, "a", encoding="utf-8") as f:
+        for k, v in values.items():
+            f.write(f"{k}={v}\n")
+
+
+def cmd_read_config(args: argparse.Namespace) -> None:
+    cfg = parse_gradle_config(Path(args.gradle))
+    git_info = get_git_info()
+    # Tag único compatible con VersionComparator:
+    # substringBefore('-') deja exactamente la versión completa de 6 segmentos.
+    tag = f"v{cfg['full_version']}-vc{cfg['version_code']}-{git_info['short_sha']}"
+    apk_name = f"ResearchHub-{tag}-debug.apk"
+    outputs = {
+        **cfg,
+        "short_sha": git_info["short_sha"],
+        "branch": git_info["branch"],
+        "release_tag": tag,
+        "apk_name": apk_name,
+    }
+    write_github_output(outputs)
+    print(json.dumps(outputs, indent=2, ensure_ascii=False))
+
+
+def cmd_generate_release(args: argparse.Namespace) -> None:
+    cfg = parse_gradle_config(Path(args.gradle))
+    git_info = get_git_info()
+    apk_path = Path(args.apk)
+    if not apk_path.is_file():
+        raise FileNotFoundError(f"No se encontró el APK en {apk_path}")
+
+    size_bytes = apk_path.stat().st_size
+    size_mb = size_bytes / (1024.0 * 1024.0)
+    apk_sha256 = compute_sha256(apk_path)
+    build_timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    tests = collect_test_summary(Path(args.test_results))
+    tag = args.tag or f"v{cfg['full_version']}-vc{cfg['version_code']}-{git_info['short_sha']}"
+    cert_sha256 = (args.cert_sha256 or "").strip().lower()
+    cert_dn = (args.cert_dn or "Desconocido").strip()
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    run_url = (
+        f"https://github.com/{cfg['github_owner']}/{cfg['github_repo']}/actions/runs/{run_id}"
+        if run_id
+        else "Local"
+    )
+
+    metadata = {
+        "appName": "Research Hub",
+        "applicationId": cfg["application_id"],
+        "publicVersion": cfg["public_version"],
+        "fullVersion": cfg["full_version"],
+        "versionCode": int(cfg["version_code"]),
+        "versionName": cfg["version_name"],
+        "minSdk": int(cfg["min_sdk"]),
+        "targetSdk": int(cfg["target_sdk"]),
+        "repository": f"{cfg['github_owner']}/{cfg['github_repo']}",
+        "releaseTag": tag,
+        "buildType": "debug",
+        "buildDateUtc": build_timestamp,
+        "commitSha": git_info["short_sha"],
+        "commitMessage": git_info["commit_subject"],
+        "branch": git_info["branch"],
+        "apkFileName": apk_path.name,
+        "apkSizeBytes": size_bytes,
+        "apkSha256": apk_sha256,
+        "signingCertificateDn": cert_dn,
+        "signingCertificateSha256": cert_sha256,
+        "testSummary": tests,
+        "workflowRunUrl": run_url,
+    }
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    meta_file = out_dir / "build-metadata.json"
+    notes_file = out_dir / "release-notes.md"
+    checksum_file = out_dir / f"{apk_path.name}.sha256"
+
+    meta_file.write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    checksum_file.write_text(f"{apk_sha256}  {apk_path.name}\n", encoding="utf-8")
+
+    passed = tests["tests"] - tests["failures"] - tests["errors"] - tests["skipped"]
+    notes = f"""## Research Hub `{cfg['full_version']}` (`{tag}`)
+
+- **Versión pública:** `{cfg['public_version']}`
+- **Versión completa:** `{cfg['full_version']}`
+- **versionCode:** `{cfg['version_code']}`
+- **Paquete (applicationId):** `{cfg['application_id']}`
+- **SDK mínimo / objetivo:** API {cfg['min_sdk']} / API {cfg['target_sdk']}
+- **Tipo de compilación:** Debug (firmada con clave persistente configurada en Secrets)
+- **Fecha de compilación (UTC):** `{build_timestamp}`
+- **Commit / Rama:** `{git_info['short_sha']}` (`{git_info['branch']}`) — {git_info['commit_subject']}
+- **Archivo APK:** `{apk_path.name}` ({size_bytes} bytes · {size_mb:.2f} MiB)
+- **SHA-256:** `{apk_sha256}`
+- **Certificado SHA-256:** `{cert_sha256}`
+- **Firmante:** `{cert_dn}`
+- **Pruebas automatizadas:** {passed}/{tests['tests']} superadas ({tests['failures']} fallos, {tests['errors']} errores, {tests['skipped']} omitidas)
+- **Registro de compilación:** {run_url}
+
+### Integridad y actualización
+1. Descarga `{apk_path.name}` y `{apk_path.name}.sha256` desde un navegador autenticado en GitHub (en repositorios privados, la app móvil de GitHub puede fallar al redirigir la descarga).
+2. Comprueba que la huella SHA-256 coincida antes de instalar.
+3. Para actualizar una instalación existente sin perder datos locales, el `applicationId` y el `Certificado SHA-256` deben coincidir y el `versionCode` debe ser superior.
+
+*Nota de cumplimiento:* el actualizador interno no declara `REQUEST_INSTALL_PACKAGES` y abre esta release en el navegador sin instalar automáticamente.
+"""
+    notes_file.write_text(notes, encoding="utf-8")
+
+    write_github_output({
+        "apk_sha256": apk_sha256,
+        "apk_size_bytes": str(size_bytes),
+        "build_date_utc": build_timestamp,
+        "metadata_file": str(meta_file),
+        "notes_file": str(notes_file),
+        "checksum_file": str(checksum_file),
+    })
+    print(f"Metadatos generados en {meta_file}, {checksum_file} y {notes_file}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Utilidad de metadatos de compilación para Research Hub CI.")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_read = sub.add_parser("read-config")
+    p_read.add_argument("--gradle", default="app/build.gradle.kts")
+    p_read.set_defaults(func=cmd_read_config)
+
+    p_gen = sub.add_parser("generate-release")
+    p_gen.add_argument("--gradle", default="app/build.gradle.kts")
+    p_gen.add_argument("--apk", required=True)
+    p_gen.add_argument("--tag", default="")
+    p_gen.add_argument("--cert-sha256", default="")
+    p_gen.add_argument("--cert-dn", default="")
+    p_gen.add_argument("--test-results", default="app/build/test-results/testDebugUnitTest")
+    p_gen.add_argument("--out-dir", default="release-out")
+    p_gen.set_defaults(func=cmd_generate_release)
+
+    args = parser.parse_args()
+    args.func(args)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

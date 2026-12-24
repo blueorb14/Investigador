@@ -39,7 +39,12 @@ data class AvailableReleaseInfo(
     val apkAssetName: String?,
     val apkSizeBytes: Long?,
     val apkDownloadUrl: String?,
-    val isNewerThanCurrent: Boolean
+    val isNewerThanCurrent: Boolean,
+    val apkSha256: String? = null,
+    val releaseVersionCode: Int? = null,
+    val releaseApplicationId: String? = null,
+    val certSha256: String? = null,
+    val compatibilityWarning: String? = null
 )
 
 sealed class UpdateCheckResult {

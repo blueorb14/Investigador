@@ -2,6 +2,27 @@
 
 Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año`
 
+## [0.1.1.1.0.2026] — Versión pública `0.1.1.1` (versionCode `3`)
+
+### Mejorado
+- **Pipeline CI/CD en GitHub Actions (`.github/workflows/build-release-apk.yml` + `.github/scripts/extract_release_meta.py`):**
+  - Disparo automático con cada `push` a `main` (además de etiquetas `v*` y `workflow_dispatch`).
+  - Ejecución obligatoria de pruebas (`:app:testDebugUnitTest`) antes de compilar y publicación bloqueada si fallan.
+  - Eliminada la generación de `debug.keystore` aleatorio en CI: ahora restaura la firma permanente desde `ANDROID_DEBUG_KEYSTORE_BASE64` y valida su huella SHA-256 (`ANDROID_EXPECTED_CERT_SHA256`), abortando si falta para evitar APKs incompatibles.
+  - Metadatos dinámicos leídos directamente desde `app/build.gradle.kts`, `git`, `aapt2`, `apksigner` y reportes XML de pruebas (sin versiones, fechas ni hashes fijos).
+  - Tag único no sobrescribible `v<FULL_VERSION>-vc<versionCode>-<shortSha>` con verificación previa contra Releases y etiquetas existentes.
+  - Adjuntos por release: APK, `.sha256` y `build-metadata.json`, más archivo de logs/artefactos por 30 días.
+- **Actualizador interno (`GitHubUpdateClient` + `GitHubReleaseModels` + `SettingsScreen`):**
+  - Consulta `releases?per_page=30` con autenticación Bearer para repositorio privado, filtra borradores y rechaza URLs ajenas a `https://github.com/blueorb14/Investigador/`.
+  - `ReleaseMetadataParser` extrae `SHA-256`, `versionCode`, `applicationId` y huella del certificado desde las notas dinámicas de la release.
+  - Detección determinista de nuevas compilaciones (incluyendo desempate por `versionCode` y `published_at` cuando comparten `FULL_VERSION`) y alertas de compatibilidad sin añadir `REQUEST_INSTALL_PACKAGES`.
+
+### Añadido
+- Pruebas automatizadas `UpdaterWorkflowTest.kt` y guía `docs/CI_CD_GITHUB_ACTIONS.md`.
+
+### Limitaciones conocidas
+- No se pudo ejecutar un `push` real ni un run de GitHub Actions desde este entorno aislado (sin `.git`, sin `gh` ni secretos configurados). Requiere que el propietario configure `ANDROID_DEBUG_KEYSTORE_BASE64` y suba el código a `main`.
+
 ## [0.1.1.0.0.2026] — Versión pública `0.1.1` (versionCode `2`)
 
 ### Mejorado

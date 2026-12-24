@@ -395,6 +395,27 @@ private fun UpdateResultPanel(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
+                    rel.releaseVersionCode?.let { vc ->
+                        Text(
+                            text = "versionCode publicado: $vc (instalado: ${AppInfo.VERSION_CODE})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    rel.apkSha256?.let { hash ->
+                        Text(
+                            text = "SHA-256: ${hash.take(16)}…${hash.takeLast(8)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    rel.compatibilityWarning?.let { warn ->
+                        Text(
+                            text = "Aviso de compatibilidad: $warn",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     Text(
                         text = rel.notes,
                         style = MaterialTheme.typography.bodySmall,

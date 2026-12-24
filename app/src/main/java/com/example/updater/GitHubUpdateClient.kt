@@ -1,6 +1,7 @@
 package com.example.updater
 
 import com.example.AppInfo
+import com.example.BuildConfig
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import kotlinx.coroutines.Dispatchers
@@ -10,18 +11,68 @@ import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+data class ParsedReleaseMetadata(
+    val apkSha256: String? = null,
+    val versionCode: Int? = null,
+    val applicationId: String? = null,
+    val certSha256: String? = null
+)
+
+/**
+ * Extrae metadatos verificables (SHA-256, versionCode, applicationId, certificado)
+ * publicados dinámicamente por el flujo de GitHub Actions en el cuerpo de la release.
+ */
+object ReleaseMetadataParser {
+    private val SHA256_REGEX = Regex("""\*\*SHA-256:\*\*\s*`([0-9a-fA-F]{64})`""")
+    private val CERT_SHA256_REGEX = Regex("""\*\*Certificado SHA-256:\*\*\s*`([0-9a-fA-F]{64})`""")
+    private val VERSION_CODE_REGEX = Regex("""\*\*versionCode:\*\*\s*`(\d+)`""")
+    private val APP_ID_REGEX = Regex("""\*\*Paquete \(applicationId\):\*\*\s*`([^`]+)`""")
+
+    fun parse(body: String?): ParsedReleaseMetadata {
+        if (body.isNullOrBlank()) return ParsedReleaseMetadata()
+        return ParsedReleaseMetadata(
+            apkSha256 = SHA256_REGEX.find(body)?.groupValues?.getOrNull(1)?.lowercase(),
+            versionCode = VERSION_CODE_REGEX.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull(),
+            applicationId = APP_ID_REGEX.find(body)?.groupValues?.getOrNull(1)?.trim(),
+            certSha256 = CERT_SHA256_REGEX.find(body)?.groupValues?.getOrNull(1)?.lowercase()
+        )
+    }
+
+    fun isAllowedRepositoryUrl(url: String, owner: String, repo: String): Boolean {
+        val expectedPrefix = "https://github.com/$owner/$repo/"
+        return url.startsWith(expectedPrefix, ignoreCase = true) ||
+            url.equals("https://github.com/$owner/$repo", ignoreCase = true)
+    }
+
+    fun evaluateCompatibilityWarning(
+        meta: ParsedReleaseMetadata,
+        currentApplicationId: String,
+        currentVersionCode: Int
+    ): String? {
+        if (!meta.applicationId.isNullOrBlank() && meta.applicationId != currentApplicationId) {
+            return "El paquete de la release (${meta.applicationId}) no coincide con el instalado ($currentApplicationId)."
+        }
+        if (meta.versionCode != null && meta.versionCode <= currentVersionCode) {
+            return "El versionCode publicado (${meta.versionCode}) no supera al instalado ($currentVersionCode); Android podría rechazar la actualización."
+        }
+        return null
+    }
+}
+
 /**
  * Cliente de consulta para Releases de GitHub (compatible con repositorio privado).
  *
  * Cumplimiento de Google Play Creator Program:
  * No utiliza REQUEST_INSTALL_PACKAGES ni descarga/instala APKs directamente dentro de la app;
- * muestra información verificada de la release y abre el enlace en el navegador/sistema
- * mediante Intent.ACTION_VIEW sin permisos adicionales.
+ * muestra información verificada de la release (incluyendo SHA-256, versionCode y alertas de
+ * compatibilidad) y abre el enlace oficial mediante Intent.ACTION_VIEW sin permisos adicionales.
  */
 class GitHubUpdateClient(
     private val owner: String = AppInfo.REPO_OWNER,
     private val repo: String = AppInfo.REPO_NAME,
     private val currentFullVersion: String = AppInfo.FULL_VERSION,
+    private val currentVersionCode: Int = AppInfo.VERSION_CODE,
+    private val currentApplicationId: String = BuildConfig.APPLICATION_ID,
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -101,7 +152,7 @@ class GitHubUpdateClient(
         }
 
         val request = Request.Builder()
-            .url("https://api.github.com/repos/$owner/$repo/releases?per_page=10")
+            .url("https://api.github.com/repos/$owner/$repo/releases?per_page=30")
             .header("Accept", "application/vnd.github+json")
             .header("Authorization", "Bearer ${token.trim()}")
             .header("X-GitHub-Api-Version", "2022-11-28")
@@ -116,14 +167,32 @@ class GitHubUpdateClient(
                         val bodyStr = response.body?.string().orEmpty()
                         val releases = releasesAdapter.fromJson(bodyStr).orEmpty()
                             .filter { !it.isDraft }
+                            .filter { ReleaseMetadataParser.isAllowedRepositoryUrl(it.htmlUrl, owner, repo) }
                         if (releases.isEmpty()) {
                             return@withContext UpdateCheckResult.UpToDate(latestTag = null)
                         }
                         val best = releases.maxWithOrNull { a, b ->
-                            VersionComparator.compareVersions(a.tagName, b.tagName)
+                            val byVersion = VersionComparator.compareVersions(a.tagName, b.tagName)
+                            if (byVersion != 0) {
+                                byVersion
+                            } else {
+                                val aMeta = ReleaseMetadataParser.parse(a.body)
+                                val bMeta = ReleaseMetadataParser.parse(b.body)
+                                val byCode = (aMeta.versionCode ?: -1).compareTo(bMeta.versionCode ?: -1)
+                                if (byCode != 0) {
+                                    byCode
+                                } else {
+                                    (a.publishedAt ?: "").compareTo(b.publishedAt ?: "")
+                                }
+                            }
                         } ?: return@withContext UpdateCheckResult.UpToDate(latestTag = null)
 
-                        val isNewer = VersionComparator.isNewer(best.tagName, currentFullVersion)
+                        val bestMeta = ReleaseMetadataParser.parse(best.body)
+                        val versionComparison = VersionComparator.compareVersions(best.tagName, currentFullVersion)
+                        val isNewer = versionComparison > 0 ||
+                            (versionComparison == 0 &&
+                                bestMeta.versionCode != null &&
+                                bestMeta.versionCode > currentVersionCode)
                         if (!isNewer) {
                             return@withContext UpdateCheckResult.UpToDate(latestTag = best.tagName)
                         }
@@ -131,6 +200,11 @@ class GitHubUpdateClient(
                         val apkAsset = best.assets.firstOrNull {
                             it.name.endsWith(".apk", ignoreCase = true)
                         }
+                        val warning = ReleaseMetadataParser.evaluateCompatibilityWarning(
+                            meta = bestMeta,
+                            currentApplicationId = currentApplicationId,
+                            currentVersionCode = currentVersionCode
+                        )
                         UpdateCheckResult.UpdateAvailable(
                             AvailableReleaseInfo(
                                 tagName = best.tagName,
@@ -142,7 +216,12 @@ class GitHubUpdateClient(
                                 apkAssetName = apkAsset?.name,
                                 apkSizeBytes = apkAsset?.sizeBytes,
                                 apkDownloadUrl = apkAsset?.browserDownloadUrl,
-                                isNewerThanCurrent = true
+                                isNewerThanCurrent = true,
+                                apkSha256 = bestMeta.apkSha256,
+                                releaseVersionCode = bestMeta.versionCode,
+                                releaseApplicationId = bestMeta.applicationId,
+                                certSha256 = bestMeta.certSha256,
+                                compatibilityWarning = warning
                             )
                         )
                     }
