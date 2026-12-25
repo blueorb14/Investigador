@@ -316,7 +316,8 @@ private fun UpdateResultPanel(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Nueva versión disponible: ${rel.displayVersion}",
+                        text = "Nueva versión disponible: ${rel.displayVersion}" +
+                            if (rel.isPrerelease) " (beta)" else "",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )

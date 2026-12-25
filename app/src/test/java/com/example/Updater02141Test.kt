@@ -544,4 +544,44 @@ class Updater02141Test {
         cleaner.clearToken()
         assertFalse(cleaner.hasToken())
     }
+
+    // 17. Canal BETA detecta prereleases de CI sin aceptar drafts ni tags inválidos
+    @Test
+    fun `17 - beta channel detects prerelease CI builds and preserves prerelease flag`() = runTest {
+        assertTrue("El canal actual debe declararse como BETA", AppInfo.IS_BETA_CHANNEL)
+        val payload = "[" +
+            releaseJson(tag = "v0.9.0", vc = 99, draft = true, prerelease = true) + "," +
+            releaseJson(tag = "nightly-invalid", vc = 88, prerelease = true) + "," +
+            releaseJson(tag = "v0.3.0.0.2.0.2026-vc14-abc1234", vc = 14, prerelease = true) +
+            "]"
+        val result = GitHubUpdateClient(
+            currentFullVersion = "0.3.0.0.1.0.2026",
+            currentVersionCode = 13,
+            installedCertSha256 = validCert,
+            allowPrereleases = AppInfo.IS_BETA_CHANNEL,
+            client = mockHttp(200, payload)
+        ).checkForUpdates()
+
+        assertTrue(result is UpdateCheckResult.UpdateAvailable)
+        val rel = (result as UpdateCheckResult.UpdateAvailable).release
+        assertEquals("v0.3.0.0.2.0.2026-vc14-abc1234", rel.tagName)
+        assertTrue("Una prerelease nunca debe tratarse como versión estable", rel.isPrerelease)
+    }
+
+    // 18. Modo estable explícito sigue ignorando prereleases y borradores
+    @Test
+    fun `18 - stable channel ignores prereleases and drafts`() = runTest {
+        val payload = "[" +
+            releaseJson(tag = "v0.3.0.0.2.0.2026", vc = 14, prerelease = true) + "," +
+            releaseJson(tag = "v0.3.0.0.3.0.2026", vc = 15, draft = true) +
+            "]"
+        val result = GitHubUpdateClient(
+            currentFullVersion = "0.3.0.0.1.0.2026",
+            currentVersionCode = 13,
+            allowPrereleases = false,
+            client = mockHttp(200, payload)
+        ).checkForUpdates()
+
+        assertTrue(result is UpdateCheckResult.UpToDate)
+    }
 }

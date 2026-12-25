@@ -251,7 +251,8 @@ private fun UpdateAvailableBannerCard(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Nueva versión disponible: ${release.displayVersion}",
+                        text = "Nueva versión disponible: ${release.displayVersion}" +
+                            if (release.isPrerelease) " (beta)" else "",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )

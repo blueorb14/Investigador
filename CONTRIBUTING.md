@@ -3,14 +3,14 @@
 Gracias por revisar **Research Hub** (`blueorb14/Investigador`). Antes de proponer cambios, ten en cuenta las reglas actuales del proyecto.
 
 ## Alcance actual
-- La rama activa es la línea correctiva **`0.2.1.x`** (versión actual: `0.2.1.4`, `versionCode = 10`).
-- **No** propongas cambios correspondientes a `0.2.2` ni reorganices el roadmap sin autorización explícita del propietario.
-- Conserva intactos `applicationId` (`com.aistudio.researchhub.bhxkrn`), la compatibilidad del formato `.rhub` y las migraciones no destructivas de Room (`MIGRATION_1_2`).
+- Versión actual en este repositorio: **`0.3.0.0.1`** (`0.3.0.0.1.0.2026`, `versionCode = 13`), en estado **BETA** (`0.2.2` no iniciada).
+- **No** reorganices el roadmap ni adelantes funcionalidades de `0.2.2` sin autorización explícita del propietario.
+- Conserva intactos `applicationId` (`com.aistudio.researchhub.bhxkrn`), la compatibilidad del formato `.rhub` v1.0, las migraciones no destructivas de Room (`MIGRATION_1_2`) y la configuración de firma existente en `app/build.gradle.kts`.
 
 ## Requisitos del entorno
 - JDK 21 (Temurin recomendado)
 - Gradle Wrapper incluido (`9.3.1`)
-- Android SDK (`compileSdk 37`, `minSdk 24`)
+- Android SDK (`compileSdk 37`, `targetSdk 37`, `minSdk 24`)
 
 ## Verificación antes de enviar cambios
 Ejecuta siempre las pruebas locales antes de abrir un Pull Request:
@@ -19,6 +19,8 @@ Ejecuta siempre las pruebas locales antes de abrir un Pull Request:
 ./gradlew :app:testDebugUnitTest --console=plain
 ./gradlew :app:assembleDebug --console=plain
 ```
+
+> **Nota para clonaciones limpias (`debug.keystore`):** `signingConfigs.debugConfig` en `app/build.gradle.kts` espera `${rootDir}/debug.keystore` (alias `androiddebugkey`, contraseña `android`). Ese archivo está excluido de Git mediante `.gitignore`. Si clonas el repositorio fuera del entorno de origen y solo necesitas compilar localmente para pruebas, puedes generar uno temporal propio con `keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"`. **Importante:** un APK firmado con un certificado distinto no se instalará como actualización encima de una build oficial sin desinstalar antes.
 
 Indica en tu descripción:
 1. Qué pruebas ejecutaste realmente y su resultado.

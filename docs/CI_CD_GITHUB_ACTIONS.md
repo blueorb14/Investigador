@@ -68,17 +68,27 @@ En **Settings → Actions → General → Workflow permissions**:
 ## 5. Cómo detecta la nueva versión el actualizador interno
 
 - `GitHubUpdateClient` consulta `GET /repos/blueorb14/Investigador/releases?per_page=30` por HTTPS público **sin** enviar ni solicitar tokens personales (`Authorization`).
-- Filtra borradores (`draft`), versiones previas (`prerelease` por defecto), tags inválidos y URLs que no pertenezcan a `https://github.com/blueorb14/Investigador/`.
-- **Atención (política `prerelease`):** el workflow actual sigue publicando builds Debug con `prerelease: true`. Si deseas que el actualizador integrado detecte automáticamente las próximas Releases como estables, cambia `prerelease` o coordina un canal dedicado tras validar en Moto G52.
-- `VersionComparator` soporta tanto tags de 6 segmentos (`0.2.1.4.0.2026`) como de 7 segmentos (`0.2.1.4.1.0.2026`).
+- Filtra borradores (`draft`), tags inválidos y URLs que no pertenezcan a `https://github.com/blueorb14/Investigador/`.
+- **Canal BETA alineado:** `AppInfo.IS_BETA_CHANNEL` es `true`, y `ResearchViewModel` pasa `allowPrereleases = AppInfo.IS_BETA_CHANNEL` al cliente para descubrir las compilaciones BETA publicadas por CI con `prerelease: true`. El workflow publica con `prerelease: true` y `make_latest: false` (para no marcar una build Debug/BETA como Release estable). La interfaz etiqueta explícitamente estas actualizaciones como `(beta)`. El constructor de `GitHubUpdateClient` conserva `allowPrereleases = false` como valor por defecto para permitir pruebas estrictas de canal estable.
+- `VersionComparator` soporta tanto tags de 6 segmentos (`0.2.1.4.0.2026`) como de 7 segmentos (`0.2.1.4.1.0.2026`, `0.3.0.0.1.0.2026`).
 - Si dos compilaciones comparten la misma `FULL_VERSION`, desempata por `versionCode` (parseado de las notas) y después por `published_at`.
 - Muestra avisos claros en español sin exponer detalles técnicos internos.
 - A partir de `0.1.2`, la app declara `REQUEST_INSTALL_PACKAGES`, verifica tamaño, SHA-256, `applicationId`, `versionCode` y certificado e invoca el instalador nativo de Android (siempre con confirmación manual del usuario). Por ello no es elegible para Google Play Creator Program.
-- *Endurecimiento CI recomendado:* las acciones de terceros en `.github/workflows/build-release-apk.yml` usan actualmente etiquetas mutables (`@v4`, `@v2`). Se recomienda fijarlas a su SHA de commit verificado en GitHub.
+
+### Acciones de terceros fijadas por SHA de commit
+Todas las referencias `uses:` en `.github/workflows/build-release-apk.yml` están fijadas a su SHA de commit de 40 caracteres (verificado con `git ls-remote`):
+
+| Acción | Versión de referencia | SHA fijado |
+| --- | --- | --- |
+| `actions/checkout` | `v4.4.0` | `11d5960a326750d5838078e36cf38b85af677262` |
+| `actions/setup-java` | `v4.9.1` | `cf277c60eb25467037889841efdb72551f06f6c3` |
+| `gradle/actions/setup-gradle` | `v4.4.4` | `748248ddd2a24f49513d8f472f81c3a07d4d50e1` |
+| `actions/upload-artifact` | `v4.6.2` | `ea165f8d65b6e75b540449e92b4886f43607fa02` |
+| `softprops/action-gh-release` | `v2.6.2` | `3bb12739c298aeb8a4eeaf626c5b8d85266b0e65` |
 
 ---
 
 ## 6. Limitaciones actuales
 
-- Este entorno aislado no dispone de `.git`, CLI `gh` ni credenciales del repositorio privado; por lo tanto, **la primera ejecución real en GitHub Actions queda pendiente** hasta que el propietario suba el código a `main` y configure `ANDROID_DEBUG_KEYSTORE_BASE64`.
+- Este entorno aislado no dispone de `.git`, CLI `gh` ni credenciales del repositorio remoto; por lo tanto, **la verificación real en GitHub Actions queda pendiente** hasta que el propietario suba los cambios a `main` y confirme los secrets configurados.
 - En repositorios privados, la app móvil de GitHub puede fallar al redirigir la descarga de Assets; usa un navegador autenticado en GitHub para descargar el APK y su `.sha256`.

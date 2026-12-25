@@ -11,102 +11,138 @@
 > - Qué estabas haciendo y los pasos para reproducir el problema.
 > - Captura de pantalla o mensaje mostrado (si aplica, **sin datos privados**).
 
-Aplicación Android nativa (**Kotlin + Jetpack Compose + Material 3 + Room**) orientada al uso local para crear, organizar, almacenar, importar y exportar investigaciones con extracción estructurada de páginas web, formato propio `.rhub` y actualizador automático integrado desde GitHub Releases.
+![Estado: BETA](https://img.shields.io/badge/estado-BETA-amber)
+![Android minSdk 24](https://img.shields.io/badge/Android-minSdk%2024%20%7C%20targetSdk%2037-3DDC84)
 
-- **Propietario:** `blueorb14`
-- **Repositorio:** [`blueorb14/Investigador`](https://github.com/blueorb14/Investigador) *(la visibilidad depende de la configuración actual en GitHub; consulta el estado de publicación)*
-- **Releases:** [`github.com/blueorb14/Investigador/releases`](https://github.com/blueorb14/Investigador/releases)
-- **Versión pública:** `0.3.0.0.1`
-- **Versión completa:** `0.3.0.0.1.0.2026`
-- **versionCode:** `13`
+*(No se incluyen badges dinámicos de GitHub Actions o Releases hasta confirmar la visibilidad pública del repositorio.)*
+
+Aplicación Android nativa (**Kotlin + Jetpack Compose + Material 3 + Room**) de almacenamiento local para crear, organizar, importar y exportar investigaciones con extracción estructurada de páginas web, formato propio `.rhub` (ZIP v1.0) y comprobación de actualizaciones en GitHub Releases.
+
+- **Versión actual:** `0.3.0.0.1` (`0.3.0.0.1.0.2026`, `versionCode = 13`)
 - **applicationId:** `com.aistudio.researchhub.bhxkrn`
-- **Idioma de interfaz:** Español
-- **Dispositivo objetivo:** Motorola Moto G52 (Android 13, ARM64, Snapdragon 680, 6 GB RAM)
-- **SDK:** `minSdk 24` / `targetSdk 37` / `compileSdk 37`
-- **Etapa actual de desarrollo:** **`0.3.0.0.1` — Auditoría histórica y limpieza de residuos** *(sobre `0.3` Seguridad; `0.2.2` no iniciada)*
+- **Idioma de la interfaz:** Español
+- **Repositorio:** [`blueorb14/Investigador`](https://github.com/blueorb14/Investigador) *(la visibilidad depende de la configuración actual en GitHub)*
+- **Releases:** [`github.com/blueorb14/Investigador/releases`](https://github.com/blueorb14/Investigador/releases)
 
 ---
 
-## Estado de funcionalidades
+## Qué hace y qué no hace Research Hub
 
-| Estado | Funcionalidad | Detalle |
+> **Principio importante:** **extraer contenido de una página web NO equivale a verificar su veracidad.** Research Hub registra el estado técnico de extracción y conserva las fuentes como `UNVERIFIED` (sin verificación factual automática). La revisión crítica y validación de los datos corresponde siempre al usuario.
+
+### Qué hace
+- Crea, edita, busca, organiza y elimina investigaciones localmente en SQLite/Room.
+- Extrae texto estructurado, encabezados, listas, citas/enlaces (`MAX_LINKS = 25`), tablas (`MAX_TABLE_ROWS = 200`), bloques de código e imágenes (`MAX_IMAGES = 15`, `3 MB`/imagen, `12 MB`/investigación) de páginas HTML estáticas.
+- Exporta e importa investigaciones en `.rhub` (ZIP v1.0, máximo `128` entradas y `25 MB` descomprimidos) y exporta/importa Markdown (`.md`) además de importación `.json` y `.txt` (`≤ 5 MB`).
+- Comprueba manualmente o cada 24 h si existen nuevas versiones BETA en GitHub Releases por HTTPS público (sin tokens personales).
+
+### Qué no hace
+- No verifica automáticamente si una fuente dice la verdad ni reemplaza la revisión humana.
+- No utiliza IA, modelos Gemini, chatbots ni servicios en la nube propios para resumir o responder preguntas.
+- No procesa PDFs, OCR, archivos multimedia ni aplicaciones web (SPAs) que dependan exclusivamente de JavaScript.
+- No sincroniza datos entre dispositivos ni requiere cuenta de usuario.
+
+---
+
+## Estado real de funcionalidades
+
+| Estado | Funcionalidad | Alcance y límites reales |
 | --- | --- | --- |
-| **Implementada** | Navegación de 5 secciones y documento estructurado | `Inicio` (panel principal), `Nueva` (creación desde cero), `Historial`, `Biblioteca` y `Ajustes`, más vista de detalle en 5 apartados (`Resumen breve`, `Fuentes`, `Desarrollo`, `Material complementario`, `Síntesis final provisional`). |
-| **Implementada** | Persistencia local con Room (v2) | CRUD completo, filtrado, confirmación de borrado y migración explícita no destructiva `MIGRATION_1_2` (`extraction_diagnostics_json`). Sin `fallbackToDestructiveMigration()`. |
-| **Implementada** | Extracción web estructurada (`OkHttp` + `Jsoup`) | Selección de contenedor (`ContentContainerSelector`), limpieza de ruido, preservación de `<header>` interno de artículo, encabezados, listas anidadas, citas `#ref-*`, enlaces externos vs. referencias internas y diagnóstico verificable de 6 niveles (sin marcar fuentes como verificadas automáticamente). |
-| **Implementada** | Imágenes de extremo a extremo (`0.2.1.2`) | Extracción de `<img>`/`<picture>`/`<source>`/`srcset`/atributos diferidos, descarga local validada por `Content-Type` y magic bytes (`ImageAssetManager`), límites de 3 MB/imagen y 12 MB/investigación, detección de SVG como formato no raster, empaquetado bajo `images/` en `.rhub` y renderizado muestreado en Compose. |
-| **Implementada** | Tablas de extremo a extremo (`0.2.1.3`) | Modelo `StructuredTable` para tablas estándar y dentro de `<figure>`, soporte de `<thead>`/`<tbody>`/`<tfoot>`/`<caption>`/`rowspan`/`colspan`/alineación/tablas anidadas (sin recorte silencioso de 8 columnas; tope explícito `MAX_TABLE_ROWS = 200`) y rejilla `StructuredTableView` con desplazamiento horizontal y paginación. |
-| **Implementada** | Bloques de código y lenguajes (`0.2.1.4`) | `CodeLanguageDetector` basado en evidencia (sin asignación errónea a `bash`, categoría neutral `CÓDIGO`), distinción C vs. C++, alias `c89..c23`/`cpp11..23`/`pwsh`/etc., contexto de página (`page:context`) para tablas MediaWiki y conservación multi-bloque en `div.t-example`. |
-| **Implementada** | Formato propio `.rhub` (ZIP v1.0) | Exportación/importación con `manifest.json`, `investigation.md`, `sources.json`, `metadata/info.json` e `images/`. Protección contra Zip Slip, rutas absolutas y descompresión excesiva (`128` entradas, `25 MB` totales, `12 MB` de imágenes). |
-| **Implementada** | Exportación, importación y compartido | Exportación `.md` y `.rhub` (Storage Access Framework sin permisos de almacenamiento), portapapeles, Android Sharesheet (`FileProvider`) e importación `.rhub`, `.md`, `.json` y `.txt`. |
-| **Implementada (validación E2E pendiente en repo público)** | Actualizador automático integrado (`0.2.1.4.1`) | Consulta pública HTTPS a GitHub Releases sin solicitar ni incrustar tokens ni configuración manual, comprobación periódica cada 24 h con aviso descartable, descarga con progreso/reanudación (`Range`), validación de tamaño, SHA-256, `applicationId`, `versionCode` y certificado, e invocación del instalador nativo con confirmación del usuario. La prueba real extremo a extremo requiere que el repositorio sea público y se valide en un Moto G52. |
-| **Implementada** | Endurecimiento de seguridad (`0.3`) | Protección SSRF (`NetworkSecurityGuard`: `SafeDns` y `SafeRedirectInterceptor`), bloqueo de loopback/RFC 1918/link-local/metadatos/IPv4-mapped IPv6 y credenciales embebidas, lectura acotada en `TextImportManager`, anulación de `localPath` arbitrarios en `.rhub`, confinamiento canónico de imágenes, validación de esquemas HTTP/HTTPS en `ShareHelper`, `network_security_config.xml` HTTPS obligatorio para dominios GitHub y workflow CI con permisos mínimos por job. |
-| **Implementada** | Auditoría histórica y limpieza (`0.3.0.0.1`) | Eliminación segura de residuos confirmados (`__pycache__`, `colors.xml` plantilla, `ExampleUnitTest.kt`, `GitHubRepoResponse` y métodos muertos de escritura/cifrado en `SecureTokenStore.kt`), preservando íntegros todos los APK históricos, migraciones Room, formato `.rhub` y la limpieza silenciosa de tokens heredados. |
-| **Pendiente** | Fase `0.2.2` y validación física | `0.2.2` no iniciada. La validación física en Moto G52, el escaneo del historial Git y la captura HTML real de `cppreference` continúan pendientes. |
+| **Implementada y verificada (JVM/local)** | Base de datos Room v2 | CRUD local y migración no destructiva `MIGRATION_1_2` (`extraction_diagnostics_json`), sin `fallbackToDestructiveMigration()`. |
+| **Implementada y verificada (JVM/local)** | Formato `.rhub` (ZIP v1.0) | Empaquetado/lectura con validación Zip Slip, anulación de `localPath` externos, tope de `128` entradas y `25 MB` descomprimidos. |
+| **Implementada y verificada (JVM/local)** | Controles de red y SSRF (`NetworkSecurityGuard`) | `SafeDns` y `SafeRedirectInterceptor` activos en `UrlExtractor` e `ImageAssetManager` (`allowLocalAddressesForTesting = false` por defecto); bloquean loopback, RFC 1918, CGNAT, link-local/metadatos (`169.254.169.254`), IPv6 ULA y credenciales embebidas. |
+| **Implementada, pendiente de validación en dispositivo** | Interfaz Jetpack Compose y navegación | 5 secciones (`Inicio`, `Nueva`, `Historial`, `Biblioteca`, `Ajustes`) y vista documental en 5 apartados. Requiere comprobación visual y táctil en Moto G52 (Android 13). |
+| **Implementada, pendiente de validación en dispositivo** | Extractor web, imágenes, tablas y código | Cobertura automatizada con fixtures locales/sintéticos y snapshots. Falta validación física con descarga de imágenes en Compose, tablas grandes desplazables y captura real de `cppreference` (`HTTP 403` en entorno aislado). |
+| **Experimental** | Actualizador integrado (canal BETA) | Configurado para descubrir compilaciones `prerelease: true` (`AppInfo.IS_BETA_CHANNEL = true`) etiquetadas como `(beta)`, ignorar borradores (`draft`) y validar tamaño, SHA-256, `applicationId`, `versionCode` y certificado. Pendiente de validación E2E real en repositorio público y dispositivo físico. |
+| **No implementada** | Fase `0.2.2` | No iniciada. |
+| **No implementada** | Procesamiento PDF / OCR / JS SPAs | Fuera del alcance actual. |
+| **No implementada** | Sincronización en la nube / cuentas | La app es estrictamente local. |
 
 ---
 
-## Limitaciones y avisos de seguridad conocidos
+## Capturas de pantalla
 
-1. **Firma Debug:** las compilaciones actuales se firman con certificado **Debug** (`CN=Android Debug, O=Android, C=US`, huella SHA-256 `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`), no con un keystore Release de distribución pública. Cambiar de certificado impide actualizar directamente encima sin desinstalar (exporta `.rhub` antes de hacerlo).
-2. **`REQUEST_INSTALL_PACKAGES`:** desde `0.1.2` la app declara este permiso para lanzar el instalador nativo de Android (siempre con confirmación del usuario). Por esta razón **no es elegible para Google Play Creator Program** y se distribuye desde GitHub Releases.
-3. **`network_security_config.xml` y `usesCleartextTraffic="true"`:** desde `0.3`, Android bloquea HTTP sin cifrar para `github.com`, `api.github.com` y `githubusercontent.com`. Se conserva `http://` en `<base-config>` únicamente para extraer páginas de investigación introducidas manualmente por el usuario.
-4. **Capturas y pruebas físicas pendientes:**
-   - `https://en.cppreference.com/w/cpp/language/while` devuelve `HTTP 403` en el entorno de pruebas aislado; la cobertura actual usa fixtures MediaWiki realistas.
-   - La instalación sobre versiones previas, la descarga real desde GitHub público, la decodificación visual de bitmaps en Compose, la paginación/desplazamiento táctil de tablas y SAF con `.rhub` deben verificarse en un dispositivo Android físico (Moto G52).
-5. **No se procesan PDF, OCR ni SPAs dependientes exclusivamente de JavaScript.**
+*Pendiente: actualmente no se incluyen capturas reales del dispositivo físico (Moto G52). No se muestran imágenes simuladas.*
 
 ---
 
-## Estructura del proyecto
+## Privacidad y conexiones de red
 
-- `app/src/main/java/com/example/model/` — Modelos de dominio, estados y `ExtractionDiagnostics`.
-- `app/src/main/java/com/example/data/` — Entidades Room, DAO, base de datos (v2 + `MIGRATION_1_2`) y repositorio.
-- `app/src/main/java/com/example/engine/` — `UrlValidator`, `ContentContainerSelector`, `StructuredContentParser`, `CodeLanguageDetector`, `ImageAssetManager`, `UrlExtractor` y `ResearchWorker`.
-- `app/src/main/java/com/example/io/` — `DocumentFormatter`, `RhubModels`, `RhubFormatManager`, `TextImportManager` y `ShareHelper`.
-- `app/src/main/java/com/example/updater/` — `VersionComparator`, `SecureTokenStore`, `SigningInfoHelper`, `GitHubReleaseModels`, `GitHubUpdateClient`, `ApkUpdateDownloader` y `ApkInstallerHelper`.
-- `app/src/main/java/com/example/ui/` — Tema Material 3 (`Source Serif 4`, `Plus Jakarta Sans`, `JetBrains Mono`), `ResearchViewModel`, navegación y pantallas Compose.
-- `app/src/test/` — Pruebas unitarias, Robolectric y snapshots HTML de regresión (`resources/regressions/`).
-- `.github/workflows/build-release-apk.yml` y `.github/scripts/extract_release_meta.py` — Pipeline de CI/CD para pruebas, compilación Debug y publicación en GitHub Releases.
-- `docs/` — Especificación `.rhub`, guía de distribución, CI/CD e informes por versión.
+Research Hub no incluye SDKs de analítica, telemetría, seguimiento de fallos, publicidad ni llamadas a IA/Gemini en `app/src/main`.
+
+Las **únicas** conexiones de red que realiza la aplicación son:
+1. **Actualizador integrado (GitHub Releases):** peticiones `HTTPS` sin credenciales hacia `api.github.com`, `github.com` y `githubusercontent.com` (forzado por `network_security_config.xml`) al comprobar manualmente o cada 24 h.
+2. **Extracción web:** peticiones a las URLs introducidas explícitamente por el usuario (se permite `http://` únicamente en `<base-config>` para sitios de investigación sin HTTPS).
+3. **Recursos externos referenciados:** descarga de imágenes vinculadas desde las páginas HTML que el usuario decide extraer, filtradas por `NetworkSecurityGuard`.
+
+**Respaldo del sistema Android:** el manifiesto mantiene `android:allowBackup="true"` con las reglas estándar del proyecto (`backup_rules.xml` y `data_extraction_rules.xml`).
 
 ---
 
-## Requisitos, compilación y pruebas
+## Guía para usuarios
 
-### Requisitos verificados
-- **JDK:** 21 (Temurin)
+### Instalación y actualización
+1. Descarga el APK y su archivo `.sha256` desde [Releases](https://github.com/blueorb14/Investigador/releases). *(Mientras el repositorio sea privado, usa un navegador autenticado en GitHub.)*
+2. Verifica la integridad SHA-256 del archivo descargado antes de instalarlo.
+3. Si Android lo solicita, habilita *Instalar aplicaciones desconocidas* para tu navegador o gestor de archivos.
+4. Para actualizar conservando tus investigaciones en Room, el APK debe compartir el mismo `applicationId` (`com.aistudio.researchhub.bhxkrn`), la **misma clave de firma** y un `versionCode` superior.
+
+### Permisos declarados
+- `INTERNET` y `ACCESS_NETWORK_STATE`: extracción web y comprobación de actualizaciones.
+- `REQUEST_INSTALL_PACKAGES`: permite lanzar el instalador nativo de Android tras descargar y verificar un APK (siempre requiere confirmación manual). **Por este permiso, la app no es elegible para Google Play Creator Program.**
+
+---
+
+## Guía para desarrolladores
+
+### Requisitos
+- **JDK:** 21 (Temurin recomendado)
 - **Gradle Wrapper:** `9.3.1`
 - **AGP / Kotlin / KSP:** `9.1.1` / `2.4.21` / `2.3.14`
 - **Android SDK:** `compileSdk 37`, `targetSdk 37`, `minSdk 24`
 
-### Clonar, compilar y ejecutar pruebas
-
+### Pruebas y compilación
 ```bash
 git clone https://github.com/blueorb14/Investigador.git
 cd Investigador
 
 # Ejecutar pruebas unitarias y Robolectric
-./gradlew :app:testDebugUnitTest
+./gradlew :app:testDebugUnitTest --console=plain
 
 # Compilar APK Debug
-./gradlew :app:assembleDebug
+./gradlew :app:assembleDebug --console=plain
 ```
 
-> **Nota sobre la firma local:** `signingConfigs.debugConfig` espera `debug.keystore` en la raíz del proyecto. Nunca subas keystores privados (`debug.keystore`, `debug.keystore.base64`, `*.jks`, `*.keystore`), `.env` ni tokens personales al repositorio. Para CI/CD consulta [docs/CI_CD_GITHUB_ACTIONS.md](docs/CI_CD_GITHUB_ACTIONS.md).
+### Firma Debug en clonaciones limpias (importante)
+`signingConfigs.debugConfig` en `app/build.gradle.kts` espera `${rootDir}/debug.keystore` (alias `androiddebugkey`, contraseña `android`). Ese archivo **no se incluye en Git** (está en `.gitignore`).
+- Si clonas el repositorio para probar cambios localmente y no tienes el keystore original, genera uno temporal para compilar:
+  ```bash
+  keytool -genkeypair -v -keystore debug.keystore -storepass android \
+    -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+    -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+  ```
+- **Advertencia:** las compilaciones actuales se firman con certificado **Debug** (huella SHA-256 oficial registrada en [docs/CI_CD_GITHUB_ACTIONS.md](docs/CI_CD_GITHUB_ACTIONS.md)). Si compilas con una clave distinta, **no podrás actualizar encima** de una instalación previa sin desinstalar (exporta tus `.rhub` antes).
+- La configuración de firma y los Secrets de GitHub Actions se documentan en [docs/CI_CD_GITHUB_ACTIONS.md](docs/CI_CD_GITHUB_ACTIONS.md).
 
-### Instalación y actualización en Android
-1. Descarga el APK y su archivo `.sha256` desde [Releases](https://github.com/blueorb14/Investigador/releases).
-2. Verifica la integridad SHA-256 antes de instalar.
-3. Para instalar en Android, habilita *Instalar aplicaciones desconocidas* para tu navegador o gestor de archivos.
-4. Para actualizar sin perder datos locales en Room, conserva el mismo `applicationId` (`com.aistudio.researchhub.bhxkrn`), la misma clave de firma y un `versionCode` superior.
+### Estructura principal
+- `app/src/main/java/com/example/model/` — Modelos de dominio y `ExtractionDiagnostics`.
+- `app/src/main/java/com/example/data/` — Room v2, DAO, `MIGRATION_1_2` y repositorio.
+- `app/src/main/java/com/example/engine/` — Extractor HTML, `NetworkSecurityGuard`, `ImageAssetManager` y `CodeLanguageDetector`.
+- `app/src/main/java/com/example/io/` — `.rhub`, Markdown, importación acotada y `ShareHelper`.
+- `app/src/main/java/com/example/updater/` — Cliente público GitHub Releases, verificador SHA-256/firma y utilidades de actualización.
+- `app/src/main/java/com/example/ui/` — Pantallas Compose, `ResearchViewModel` y tema Material 3.
+- `.github/workflows/build-release-apk.yml` — Workflow CI/CD con acciones fijadas por SHA de commit.
 
 ---
 
-## Contribuir y seguridad
+## Contribuir, seguridad e historial
 
-- Lee [CONTRIBUTING.md](CONTRIBUTING.md) antes de enviar cambios o abrir incidencias.
-- Para reportar vulnerabilidades o exposiciones de datos, consulta [SECURITY.md](SECURITY.md).
+- **Guía de contribución:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Reporte de vulnerabilidades:** [SECURITY.md](SECURITY.md) *(consulta también cómo usar Private Vulnerability Reporting)*
+- **Problemas y sugerencias:** [GitHub Issues](https://github.com/blueorb14/Investigador/issues)
+- **Historial de cambios y versiones anteriores:** [CHANGELOG.md](CHANGELOG.md)
+- **Especificación `.rhub` y distribución:** [docs/RHUB_FORMAT.md](docs/RHUB_FORMAT.md) · [docs/DISTRIBUCION.md](docs/DISTRIBUCION.md) · [docs/CI_CD_GITHUB_ACTIONS.md](docs/CI_CD_GITHUB_ACTIONS.md)
+- **Informes recientes:** [Auditoría de seguridad 0.3](docs/SECURITY_AUDIT_0.3.md) · [Limpieza histórica 0.3.0.0.1](docs/HISTORICAL_CLEANUP_AUDIT_0.3.0.0.1.md) · [Informe 0.3.0.0.1](docs/IMPLEMENTATION_REPORT_0.3.0.0.1.md) *(informes `0.1`–`0.2.1.4.1` disponibles en `docs/`)*
 
 ---
 
@@ -114,19 +150,10 @@ cd Investigador
 
 **Este repositorio no incluye actualmente un archivo `LICENSE`.**
 
-Por defecto, hacer público un repositorio en GitHub permite leer e inspeccionar el código, **pero no concede derechos de copia, modificación, redistribución ni uso comercial**. Todos los derechos permanecen reservados al propietario (`blueorb14`) hasta que se decida y añada explícitamente una licencia.
+Por defecto, publicar código en GitHub permite leerlo e inspeccionarlo, **pero no concede derechos de copia, modificación, redistribución ni uso comercial**. Todos los derechos permanecen reservados al propietario (`blueorb14`) hasta que se decida y añada explícitamente una licencia.
 
 ---
 
-## Documentación adicional
+## English summary
 
-- [CHANGELOG.md](CHANGELOG.md)
-- [CONTRIBUTING.md](CONTRIBUTING.md)
-- [SECURITY.md](SECURITY.md)
-- [docs/RHUB_FORMAT.md](docs/RHUB_FORMAT.md)
-- [docs/DISTRIBUCION.md](docs/DISTRIBUCION.md)
-- [docs/CI_CD_GITHUB_ACTIONS.md](docs/CI_CD_GITHUB_ACTIONS.md)
-- Informes históricos, correctivos y de seguridad:
-  - [0.1](docs/IMPLEMENTATION_REPORT_0.1.md) · [0.1.1](docs/IMPLEMENTATION_REPORT_0.1.1.md) · [0.1.1.1](docs/IMPLEMENTATION_REPORT_0.1.1.1.md) · [0.1.1.2](docs/IMPLEMENTATION_REPORT_0.1.1.2.md) · [0.1.2](docs/IMPLEMENTATION_REPORT_0.1.2.md)
-  - [0.2.1](docs/IMPLEMENTATION_REPORT_0.2.1.md) · [0.2.1.1](docs/IMPLEMENTATION_REPORT_0.2.1.1.md) · [0.2.1.2](docs/IMPLEMENTATION_REPORT_0.2.1.2.md) · [0.2.1.3](docs/IMPLEMENTATION_REPORT_0.2.1.3.md) · [0.2.1.4](docs/IMPLEMENTATION_REPORT_0.2.1.4.md) · [0.2.1.4.1](docs/IMPLEMENTATION_REPORT_0.2.1.4.1.md)
-  - [0.3 — Auditoría de seguridad](docs/SECURITY_AUDIT_0.3.md) · [0.3.0.0.1 — Limpieza histórica](docs/HISTORICAL_CLEANUP_AUDIT_0.3.0.0.1.md) · [Informe 0.3.0.0.1](docs/IMPLEMENTATION_REPORT_0.3.0.0.1.md)
+**Research Hub** (`blueorb14/Investigador`, currently **BETA** `0.3.0.0.1`, `versionCode 13`) is a local-first native Android app built with Kotlin, Jetpack Compose, Material 3, and Room. It organizes research notes, extracts structured content (headings, lists, links, tables, code blocks, and images) from static web pages with SSRF protections, packages investigations in the custom `.rhub` (ZIP v1.0) format, and checks GitHub Releases for beta updates without personal tokens. Extracting a page does **not** verify factual accuracy. No analytics, telemetry, ads, or AI APIs are used in `app/src/main`. Builds currently use a Debug certificate and `REQUEST_INSTALL_PACKAGES`, so distribution is via GitHub Releases rather than Google Play. No `LICENSE` file is defined yet.

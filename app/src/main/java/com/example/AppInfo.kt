@@ -11,4 +11,5 @@ object AppInfo {
     const val REPO_URL: String = "https://github.com/$REPO_OWNER/$REPO_NAME"
     const val RHUB_FORMAT_VERSION: String = "1.0"
     const val MAX_EXTRACTED_TEXT_CHARS: Int = 50_000
+    const val IS_BETA_CHANNEL: Boolean = true
 }

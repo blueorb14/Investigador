@@ -85,7 +85,8 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     private val updatePreferences = UpdatePreferences(application)
     private val installedCertSha256 = SigningInfoHelper.getInstalledCertSha256(application)
     private val updateClient = GitHubUpdateClient(
-        installedCertSha256 = installedCertSha256
+        installedCertSha256 = installedCertSha256,
+        allowPrereleases = AppInfo.IS_BETA_CHANNEL
     )
     private val imagesRootDir = File(application.filesDir, ImageAssetManager.RHUB_IMAGES_DIR_NAME)
     private val imageAssetManager = ImageAssetManager(imagesRootDir)
@@ -503,7 +504,8 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     if (isManual) {
-                        emitMessage("Hay una nueva versión disponible: ${result.release.displayVersion}.")
+                        val channelTag = if (result.release.isPrerelease) " (beta)" else ""
+                        emitMessage("Hay una nueva versión disponible: ${result.release.displayVersion}$channelTag.")
                     }
                 }
                 is UpdateCheckResult.UpToDate -> {
