@@ -3,9 +3,10 @@ package com.example.updater
 /**
  * Comparador para el esquema de versionado de Research Hub:
  * "principal.subversion.agregados.correcciones.pruebas.año"
+ * y variantes correctivas de 5+ segmentos antes del año (p. ej. "0.2.1.4.1.0.2026").
  *
- * El sexto segmento (año) es informativo; la comparación de versión real
- * se realiza de izquierda a derecha sobre los cinco primeros segmentos.
+ * El último segmento de año (>= 2000) es informativo y se omite al comparar
+ * para evitar falsos positivos al cambiar de año.
  */
 object VersionComparator {
 
@@ -24,17 +25,24 @@ object VersionComparator {
         return parts.map { it.toIntOrNull() ?: return null }
     }
 
+    private fun significantSegments(parts: List<Int>): List<Int> {
+        return if (parts.size >= 2 && parts.last() >= 2000) {
+            parts.dropLast(1)
+        } else {
+            parts
+        }
+    }
+
     /**
      * Devuelve > 0 si [candidate] es más reciente que [current],
-     * 0 si son equivalentes, o < 0 si [candidate] es anterior.
+     * 0 si son equivalentes o no comparables, o < 0 si [candidate] es anterior.
      */
     fun compareVersions(candidate: String, current: String): Int {
         val candParts = parseSegments(candidate) ?: return 0
         val currParts = parseSegments(current) ?: return 0
 
-        // Ignoramos el 6º segmento (año) para no provocar falsos positivos al cambiar de año
-        val candSignificant = if (candParts.size >= 6) candParts.take(5) else candParts
-        val currSignificant = if (currParts.size >= 6) currParts.take(5) else currParts
+        val candSignificant = significantSegments(candParts)
+        val currSignificant = significantSegments(currParts)
 
         val maxLen = maxOf(candSignificant.size, currSignificant.size)
         for (i in 0 until maxLen) {
@@ -49,6 +57,8 @@ object VersionComparator {
         return compareVersions(candidateTag, currentFullVersion) > 0
     }
 
+    fun isValidVersionTag(rawTag: String): Boolean = parseSegments(rawTag) != null
+
     fun publicVersionLabel(fullOrTag: String): String {
         val parts = parseSegments(fullOrTag) ?: return fullOrTag
         return if (parts.size >= 2) "${parts[0]}.${parts[1]}" else fullOrTag
@@ -56,11 +66,11 @@ object VersionComparator {
 
     /**
      * Etiqueta legible que conserva los segmentos significativos sin ceros finales innecesarios
-     * ni el año (p. ej. "0.1.0.0.0.2026" -> "0.1", "v0.1.1.2.0.2026-vc4-abc" -> "0.1.1.2").
+     * ni el año (p. ej. "0.1.0.0.0.2026" -> "0.1", "v0.2.1.4.1.0.2026-vc11-abc" -> "0.2.1.4.1").
      */
     fun displayVersionLabel(fullOrTag: String): String {
         val parts = parseSegments(fullOrTag) ?: return fullOrTag.removePrefix("v").removePrefix("V")
-        val significant = (if (parts.size >= 6) parts.take(5) else parts).toMutableList()
+        val significant = significantSegments(parts).toMutableList()
         while (significant.size > 2 && significant.last() == 0) {
             significant.removeAt(significant.lastIndex)
         }

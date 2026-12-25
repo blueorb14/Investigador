@@ -38,7 +38,8 @@ class ApkUpdateDownloaderTest {
         apkBytes: ByteArray,
         apkSha256InBody: String? = null,
         shaAssetId: Long? = 200L,
-        shaAssetName: String? = "ResearchHub-v0.1.2-debug.apk.sha256"
+        shaAssetName: String? = "ResearchHub-v0.1.2-debug.apk.sha256",
+        useApiAssetUrls: Boolean = false
     ): AvailableReleaseInfo = AvailableReleaseInfo(
         tagName = "v0.1.2",
         title = "Research Hub 0.1.2",
@@ -47,7 +48,7 @@ class ApkUpdateDownloaderTest {
         htmlUrl = "https://github.com/blueorb14/Investigador/releases/tag/v0.1.2",
         apkAssetName = "ResearchHub-v0.1.2-debug.apk",
         apkSizeBytes = apkBytes.size.toLong(),
-        apkDownloadUrl = "https://github.com/blueorb14/Investigador/releases/download/v0.1.2/ResearchHub-v0.1.2-debug.apk",
+        apkDownloadUrl = if (useApiAssetUrls) null else "https://github.com/blueorb14/Investigador/releases/download/v0.1.2/ResearchHub-v0.1.2-debug.apk",
         isNewerThanCurrent = true,
         apkSha256 = apkSha256InBody,
         releaseVersionCode = 5,
@@ -57,20 +58,20 @@ class ApkUpdateDownloaderTest {
         certCompatible = true,
         sha256AssetId = shaAssetId,
         sha256AssetName = shaAssetName,
-        sha256DownloadUrl = if (shaAssetId != null) {
-            "https://github.com/blueorb14/Investigador/releases/download/v0.1.2/ResearchHub-v0.1.2-debug.apk.sha256"
-        } else {
-            null
+        sha256DownloadUrl = when {
+            shaAssetId == null -> null
+            useApiAssetUrls -> null
+            else -> "https://github.com/blueorb14/Investigador/releases/download/v0.1.2/ResearchHub-v0.1.2-debug.apk.sha256"
         }
     )
 
     @Test
-    fun `downloads private release apk and verifies companion sha256 asset`() = runTest {
+    fun `downloads public release apk without auth header and verifies companion sha256 asset`() = runTest {
         val updatesDir = tempFolder.newFolder("updates_ok")
         val stale = File(updatesDir, "old.apk").apply { writeText("obsolete") }
         val payload = "APK_FAKE_BINARY_CONTENT_RESEARCH_HUB_012".repeat(50).toByteArray()
         val expectedSha = sha256Of(payload)
-        var capturedApkAuth: String? = null
+        var capturedApkAuth: String? = "UNSET"
         var capturedApkAccept: String? = null
 
         val http = OkHttpClient.Builder()
@@ -108,14 +109,13 @@ class ApkUpdateDownloaderTest {
         var verifyLabel: String? = null
 
         val outcome = downloader.downloadAndVerify(
-            release = sampleRelease(payload),
-            token = "ghp_private_token",
+            release = sampleRelease(payload, useApiAssetUrls = true),
             allowResume = true,
             onProgress = { d, t, _ -> progressEvents.add(d to t) },
             onVerifying = { verifyLabel = it }
         )
 
-        assertEquals("Bearer ghp_private_token", capturedApkAuth)
+        assertNull(capturedApkAuth)
         assertEquals("application/octet-stream", capturedApkAccept)
         assertNotNull(verifyLabel)
         assertTrue(progressEvents.isNotEmpty())
@@ -154,8 +154,7 @@ class ApkUpdateDownloaderTest {
 
         val downloader = ApkUpdateDownloader(updatesDir = updatesDir, client = http)
         val outcome = downloader.downloadAndVerify(
-            release = sampleRelease(payload),
-            token = "ghp_token",
+            release = sampleRelease(payload, useApiAssetUrls = true),
             allowResume = true,
             onProgress = { _, _, _ -> },
             onVerifying = {}
@@ -187,7 +186,6 @@ class ApkUpdateDownloaderTest {
         val downloader = ApkUpdateDownloader(updatesDir = updatesDir, client = http)
         val outcome = downloader.downloadAndVerify(
             release = sampleRelease(payload, apkSha256InBody = null, shaAssetId = null, shaAssetName = null),
-            token = "ghp_token",
             allowResume = true,
             onProgress = { _, _, _ -> },
             onVerifying = {}
@@ -229,7 +227,6 @@ class ApkUpdateDownloaderTest {
         val downloader = ApkUpdateDownloader(updatesDir = updatesDir, client = http)
         val outcome = downloader.downloadAndVerify(
             release = release,
-            token = "ghp_token",
             allowResume = true,
             onProgress = { _, _, _ -> },
             onVerifying = {}
@@ -267,7 +264,6 @@ class ApkUpdateDownloaderTest {
         val downloader = ApkUpdateDownloader(updatesDir = updatesDir, client = http)
         val outcome = downloader.downloadAndVerify(
             release = release,
-            token = "ghp_token",
             allowResume = true,
             onProgress = { _, _, _ -> },
             onVerifying = {}
@@ -291,7 +287,6 @@ class ApkUpdateDownloaderTest {
 
         val outcome = ApkUpdateDownloader(updatesDir = updatesDir, client = http).downloadAndVerify(
             release = release,
-            token = "ghp_token",
             allowResume = true,
             onProgress = { _, _, _ -> },
             onVerifying = {}
@@ -385,8 +380,9 @@ class ApkUpdateDownloaderTest {
             currentFullVersion = "0.1.1.2.0.2026",
             currentVersionCode = 4,
             currentApplicationId = "com.aistudio.researchhub.bhxkrn",
+            allowPrereleases = true,
             client = http
-        ).checkForUpdates("ghp_token") as UpdateCheckResult.UpdateAvailable
+        ).checkForUpdates() as UpdateCheckResult.UpdateAvailable
 
         assertEquals(1001L, result.release.apkAssetId)
         assertEquals(1002L, result.release.sha256AssetId)

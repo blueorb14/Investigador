@@ -196,7 +196,18 @@ fun ResearchHubApp(
                             onOpenResearch = { id ->
                                 navController.navigate(AppRoutes.detailRoute(id))
                             },
-                            onCancelTask = viewModel::cancelExtraction
+                            onCancelTask = viewModel::cancelExtraction,
+                            availableUpdate = if (updaterState.shouldShowHomeBanner) updaterState.availableRelease else null,
+                            onOpenUpdate = {
+                                navController.navigate(TopLevelDestination.SETTINGS.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onDismissUpdate = viewModel::dismissUpdateBanner
                         )
                     }
 
@@ -239,9 +250,7 @@ fun ResearchHubApp(
                             updaterState = updaterState,
                             darkThemeOverride = darkOverride,
                             onDarkThemeOverrideChange = viewModel::setDarkThemeOverride,
-                            onValidateAndSaveToken = viewModel::saveAndValidateGitHubToken,
-                            onCheckUpdates = viewModel::checkGitHubUpdates,
-                            onClearToken = viewModel::clearGitHubToken,
+                            onCheckUpdates = { viewModel.checkForUpdates(isManual = true) },
                             onDownloadUpdate = { release, resume ->
                                 viewModel.startApkDownload(release, resumeIfPossible = resume)
                             },
@@ -250,7 +259,6 @@ fun ResearchHubApp(
                             onInstallUpdate = viewModel::installVerifiedUpdate,
                             onOpenUnknownSourcesSettings = viewModel::openUnknownSourcesSettings,
                             onRefreshInstallPermission = viewModel::refreshInstallPermissionState,
-                            onOpenUrl = viewModel::openExternalUrl,
                             formatAssetSize = viewModel::formatAssetSize
                         )
                     }

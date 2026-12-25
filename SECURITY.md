@@ -19,10 +19,13 @@ Para reportar una vulnerabilidad sin exponer detalles públicamente:
 - Capturas o archivos `.rhub` que contengan datos confidenciales.
 
 ## Versiones con soporte
-- Se prioriza la versión actual de la rama correctiva **`0.2.1.x`** (`0.2.1.4`, `versionCode = 10`).
+- Se prioriza la versión actual **`0.3`** (`0.3.0.0.0.2026`, `versionCode = 12`).
 
-## Aspectos de seguridad conocidos en la compilación actual
-- La app declara `REQUEST_INSTALL_PACKAGES` (desde `0.1.2`) para instalación asistida de Releases de GitHub y verifica la huella SHA-256 antes de invocar el instalador del sistema.
-- `android:usesCleartextTraffic="true"` está habilitado en `AndroidManifest.xml` para permitir extraer URLs `http://` ingresadas por el usuario; la API de GitHub y las descargas de actualización exigen `https://`.
-- El token de GitHub del usuario se cifra en el dispositivo mediante **Android Keystore (AES-256-GCM)** y está excluido de copias de seguridad (`backup_rules.xml` y `data_extraction_rules.xml`).
-- Las compilaciones actuales usan certificado **Debug**; no se incluye ningún keystore Release en el repositorio.
+## Aspectos de seguridad y controles vigentes en `0.3`
+- **Actualizador sin tokens personales (`0.2.1.4.1`):** no solicita, almacena ni incrusta PATs/credenciales de GitHub. Cualquier token heredado de versiones anteriores se elimina silenciosamente al iniciar.
+- **Protección de red (`NetworkSecurityGuard`):** bloquea loopback, redes privadas RFC 1918, CGNAT, link-local/metadatos cloud (`169.254.169.254`), IPv6 ULA, IPv4 mapeadas en IPv6, credenciales embebidas y redirecciones internas en el extractor web y la caché de imágenes.
+- **HTTPS obligatorio para GitHub (`network_security_config.xml`):** Android bloquea tráfico HTTP sin cifrar hacia `github.com`, `api.github.com` y `githubusercontent.com`. `usesCleartextTraffic="true"` se mantiene únicamente para URLs `http://` de investigación introducidas por el usuario.
+- **Importación y archivos seguros:** lectura incremental acotada (`≤ 5 MB`) en `TextImportManager`, protección Zip Slip y anulación de `localPath` externos en `.rhub`, confinamiento canónico de imágenes locales y restricción `http`/`https` en `ShareHelper.openExternalUrl`.
+- **Instalación verificada (`REQUEST_INSTALL_PACKAGES`):** exige verificación SHA-256, `applicationId`, `versionCode` y certificado antes de invocar el instalador nativo con confirmación manual del usuario.
+- **Firma Debug:** las compilaciones actuales usan certificado **Debug**; no se incluye ningún keystore Release en el repositorio.
+- **Consulta el informe completo:** [docs/SECURITY_AUDIT_0.3.md](docs/SECURITY_AUDIT_0.3.md).

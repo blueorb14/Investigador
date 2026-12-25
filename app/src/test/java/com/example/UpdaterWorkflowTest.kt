@@ -190,11 +190,12 @@ class UpdaterWorkflowTest {
             currentFullVersion = "0.1.1.0.0.2026",
             currentVersionCode = 2,
             currentApplicationId = "com.aistudio.researchhub.bhxkrn",
+            allowPrereleases = true,
             client = fakeClient
         )
 
-        val result = client.checkForUpdates("ghp_test_token_value")
-        assertEquals("Bearer ghp_test_token_value", capturedAuth)
+        val result = client.checkForUpdates()
+        assertNull(capturedAuth)
         assertTrue(capturedUrl!!.contains("/repos/blueorb14/Investigador/releases?per_page=30"))
         assertTrue(result is UpdateCheckResult.UpdateAvailable)
         val rel = (result as UpdateCheckResult.UpdateAvailable).release
@@ -210,9 +211,10 @@ class UpdaterWorkflowTest {
             currentFullVersion = "0.1.1.1.0.2026",
             currentVersionCode = 3,
             currentApplicationId = "com.aistudio.researchhub.bhxkrn",
+            allowPrereleases = true,
             client = fakeClient
         )
-        val sameVerResult = sameVerHigherCodeClient.checkForUpdates("ghp_test_token_value")
+        val sameVerResult = sameVerHigherCodeClient.checkForUpdates()
         assertTrue(sameVerResult is UpdateCheckResult.UpdateAvailable)
         assertEquals("v0.1.1.1.0.2026-vc4-new2222", (sameVerResult as UpdateCheckResult.UpdateAvailable).release.tagName)
 
@@ -256,8 +258,9 @@ class UpdaterWorkflowTest {
             currentVersionCode = 1,
             currentApplicationId = "com.aistudio.researchhub.bhxkrn",
             installedCertSha256 = "19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7",
+            allowPrereleases = true,
             client = v0112Http
-        ).checkForUpdates("ghp_test_token_value") as UpdateCheckResult.UpdateAvailable
+        ).checkForUpdates() as UpdateCheckResult.UpdateAvailable
         assertEquals("0.1.1.2", VersionComparator.displayVersionLabel(v01Matching.release.tagName))
         assertEquals(987654321L, v01Matching.release.apkAssetId)
         assertEquals(true, v01Matching.release.certCompatible)
@@ -270,8 +273,9 @@ class UpdaterWorkflowTest {
             currentVersionCode = 1,
             currentApplicationId = "com.aistudio.researchhub.bhxkrn",
             installedCertSha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            allowPrereleases = true,
             client = v0112Http
-        ).checkForUpdates("ghp_test_token_value") as UpdateCheckResult.UpdateAvailable
+        ).checkForUpdates() as UpdateCheckResult.UpdateAvailable
         assertEquals(false, v01Mismatch.release.certCompatible)
         assertNotNull(v01Mismatch.release.compatibilityWarning)
     }

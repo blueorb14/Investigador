@@ -50,18 +50,75 @@ data class AvailableReleaseInfo(
     val certCompatible: Boolean? = null,
     val sha256AssetId: Long? = null,
     val sha256AssetName: String? = null,
-    val sha256DownloadUrl: String? = null
-)
+    val sha256DownloadUrl: String? = null,
+    val isPrerelease: Boolean = false
+) {
+    val hasDownloadableApk: Boolean
+        get() = !apkDownloadUrl.isNullOrBlank() || apkAssetId != null
 
-sealed class UpdateCheckResult {
-    data object NotConfigured : UpdateCheckResult()
-    data class UpToDate(val latestTag: String?) : UpdateCheckResult()
-    data class UpdateAvailable(val release: AvailableReleaseInfo) : UpdateCheckResult()
-    data class Error(val message: String) : UpdateCheckResult()
+    val displayVersion: String
+        get() = VersionComparator.displayVersionLabel(tagName)
+
+    /**
+     * Resumen limpio para usuarios finales sin hashes SHA-256, etiquetas internas,
+     * nombres de paquete ni metadatos técnicos de CI.
+     */
+    val userFriendlyNotes: String
+        get() {
+            val cleanedLines = notes.lineSequence()
+                .map { it.trim() }
+                .filter { line ->
+                    line.isNotEmpty() &&
+                        !line.startsWith("## ") &&
+                        !line.startsWith("### Integridad") &&
+                        !line.startsWith("*Nota de cumplimiento") &&
+                        !TECHNICAL_NOTE_PREFIXES.any { line.startsWith(it, ignoreCase = true) } &&
+                        !line.matches(Regex("""^\d+\.\s+.*(sha-256|applicationid|versioncode).*""", RegexOption.IGNORE_CASE))
+                }
+                .map { it.removePrefix("- ").removePrefix("* ").trim() }
+                .filter { it.isNotEmpty() }
+                .toList()
+            return if (cleanedLines.isEmpty()) {
+                "Incluye mejoras y correcciones para Research Hub."
+            } else {
+                cleanedLines.take(6).joinToString("\n") { "• $it" }
+            }
+        }
+
+    companion object {
+        private val TECHNICAL_NOTE_PREFIXES = listOf(
+            "- **Versión pública:**",
+            "- **Versión completa:**",
+            "- **versionCode:**",
+            "- **Paquete",
+            "- **SDK ",
+            "- **Tipo de compilación:**",
+            "- **Fecha de compilación",
+            "- **Commit",
+            "- **Archivo APK:**",
+            "- **SHA-256:**",
+            "- **Certificado SHA-256:**",
+            "- **Firmante:**",
+            "- **Pruebas automatizadas:**",
+            "- **Registro de compilación:**"
+        )
+    }
 }
 
-data class TokenValidationResult(
-    val isValid: Boolean,
-    val message: String,
-    val repoIsPrivate: Boolean? = null
-)
+enum class UpdateErrorKind {
+    NO_CONNECTION,
+    NOT_AVAILABLE_YET,
+    RATE_LIMITED,
+    INVALID_RESPONSE,
+    SERVER_ERROR
+}
+
+sealed class UpdateCheckResult {
+    data object Idle : UpdateCheckResult()
+    data class UpToDate(val latestTag: String?) : UpdateCheckResult()
+    data class UpdateAvailable(val release: AvailableReleaseInfo) : UpdateCheckResult()
+    data class Error(
+        val message: String,
+        val kind: UpdateErrorKind = UpdateErrorKind.SERVER_ERROR
+    ) : UpdateCheckResult()
+}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- El actualizador integrado y los dominios de GitHub exigen exclusivamente HTTPS. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">api.github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+    </domain-config>
+
+    <!-- Se mantiene HTTP permitido únicamente para URLs de investigación introducidas manualmente. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -1,5 +1,6 @@
 package com.example.engine
 
+import com.example.AppInfo
 import com.example.model.ExtractedImage
 import com.example.model.ImageDownloadStatus
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +18,7 @@ import java.util.concurrent.TimeUnit
  * Descarga, valida, almacena en disco local y limpia imágenes reales de una investigación.
  *
  * Seguridad y límites (Android 13 / Moto G52):
- * - Solo admite URLs HTTP/HTTPS válidas (rechaza file://, content://, javascript:, data:).
+ * - Solo admite URLs HTTP/HTTPS válidas y públicas (bloquea loopback, privadas, link-local y metadatos).
  * - Valida Content-Type permitido Y firma de bytes (magic bytes) para impedir HTML camuflado.
  * - Rechaza archivos SVG como formato raster no ejecutable (conserva metadatos/URL).
  * - Aplica límite por imagen (3 MB) y por investigación (12 MB).
@@ -25,7 +26,8 @@ import java.util.concurrent.TimeUnit
  */
 class ImageAssetManager(
     private val imagesRootDir: File,
-    private val client: OkHttpClient = defaultClient(),
+    private val allowLocalAddressesForTesting: Boolean = false,
+    private val client: OkHttpClient = defaultClient(allowLocalAddressesForTesting),
     private val maxImageBytes: Long = MAX_IMAGE_BYTES,
     private val maxTotalBytesPerResearch: Long = MAX_TOTAL_IMAGES_BYTES
 ) {
@@ -52,10 +54,10 @@ class ImageAssetManager(
                 )
             }
 
-            if (!isAllowedHttpUrl(normalizedUrl)) {
+            if (!isAllowedHttpUrl(normalizedUrl, allowLocalAddressesForTesting)) {
                 return@map img.copy(
                     downloadStatus = ImageDownloadStatus.FAILED,
-                    errorReason = "Esquema o URL de imagen no permitido (solo HTTP/HTTPS)."
+                    errorReason = "URL de imagen no permitida por seguridad."
                 )
             }
 
@@ -70,9 +72,11 @@ class ImageAssetManager(
                 )
             }
 
-            // Reutilizar archivo local ya descargado si sigue existiendo
+            // Reutilizar archivo local solo si permanece dentro de researchDir (previene rutas arbitrarias)
             val existingLocal = img.localPath?.let { File(it) }
-            if (existingLocal != null && existingLocal.exists() && existingLocal.length() > 0L) {
+            if (existingLocal != null && isInsideDirectory(existingLocal, researchDir) &&
+                existingLocal.isFile && existingLocal.length() > 0L
+            ) {
                 totalStoredBytes += existingLocal.length()
                 val kept = img.copy(
                     downloadStatus = ImageDownloadStatus.DOWNLOADED,
@@ -113,9 +117,9 @@ class ImageAssetManager(
         val reqBuilder = Request.Builder()
             .url(normalizedUrl)
             .header("Accept", "image/png,image/jpeg,image/webp,image/gif,image/bmp;q=0.9,*/*;q=0.1")
-            .header("User-Agent", "ResearchHub/0.2.1.2 (Android; Local Image Cache)")
+            .header("User-Agent", "ResearchHub/${AppInfo.PUBLIC_VERSION} (Android; Local Image Cache)")
             .get()
-        if (!refererUrl.isNullOrBlank() && isAllowedHttpUrl(refererUrl)) {
+        if (!refererUrl.isNullOrBlank() && isAllowedHttpUrl(refererUrl, allowLocalAddressesForTesting)) {
             reqBuilder.header("Referer", refererUrl)
         }
 
@@ -252,10 +256,16 @@ class ImageAssetManager(
             "image/x-ms-bmp"
         )
 
-        fun isAllowedHttpUrl(url: String): Boolean {
-            val lower = url.trim().lowercase(Locale.ROOT)
-            return lower.startsWith("http://") || lower.startsWith("https://")
+        fun isInsideDirectory(file: File, directory: File): Boolean = try {
+            val dirPath = directory.canonicalFile.toPath()
+            val filePath = file.canonicalFile.toPath()
+            filePath.startsWith(dirPath)
+        } catch (_: Exception) {
+            false
         }
+
+        fun isAllowedHttpUrl(url: String, allowLocalAddressesForTesting: Boolean = false): Boolean =
+            NetworkSecurityGuard.validateExternalUrl(url, allowLocalAddressesForTesting) != null
 
         internal fun detectImageMagic(bytes: ByteArray): ImageMagic? {
             if (bytes.size < 4) return null
@@ -295,10 +305,16 @@ class ImageAssetManager(
             return md.digest(bytes).joinToString("") { "%02x".format(it) }
         }
 
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+        fun defaultClient(allowLocalAddressesForTesting: Boolean = false): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS)
+            .dns(NetworkSecurityGuard.SafeDns(allowLocalAddressesForTesting = allowLocalAddressesForTesting))
+            .addNetworkInterceptor(
+                NetworkSecurityGuard.SafeRedirectInterceptor(
+                    allowLocalAddressesForTesting = allowLocalAddressesForTesting
+                )
+            )
             .followRedirects(true)
             .followSslRedirects(true)
             .build()

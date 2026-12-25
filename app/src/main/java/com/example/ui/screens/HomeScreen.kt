@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -57,6 +58,7 @@ import com.example.ui.ActiveTaskState
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ResearchCard
 import com.example.ui.components.ResearchStatusBadge
+import com.example.updater.AvailableReleaseInfo
 
 /**
  * Panel principal de la aplicación (Inicio).
@@ -72,6 +74,9 @@ fun HomeScreen(
     onOpenHistory: () -> Unit,
     onOpenResearch: (String) -> Unit,
     onCancelTask: (String) -> Unit,
+    availableUpdate: AvailableReleaseInfo? = null,
+    onOpenUpdate: () -> Unit = {},
+    onDismissUpdate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val completedCount = researches.count { it.status == ResearchStatus.COMPLETED }
@@ -85,6 +90,18 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (availableUpdate != null) {
+            item(key = "update_banner_${availableUpdate.tagName}") {
+                AnimatedVisibility(visible = true) {
+                    UpdateAvailableBannerCard(
+                        release = availableUpdate,
+                        onOpenUpdate = onOpenUpdate,
+                        onDismiss = onDismissUpdate
+                    )
+                }
+            }
+        }
+
         item {
             HeroBannerCard(
                 onNewResearchClick = onNewResearchClick,
@@ -199,6 +216,71 @@ fun HomeScreen(
         }
 
         item { Spacer(modifier = Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun UpdateAvailableBannerCard(
+    release: AvailableReleaseInfo,
+    onOpenUpdate: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_update_banner"),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        shape = MaterialTheme.shapes.large
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Nueva versión disponible: ${release.displayVersion}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        text = "Instalada: ${AppInfo.PUBLIC_VERSION}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("home_update_dismiss_button")
+                ) {
+                    Text("Ahora no")
+                }
+                Button(
+                    onClick = onOpenUpdate,
+                    modifier = Modifier.testTag("home_update_open_button")
+                ) {
+                    Text("Ver actualización")
+                }
+            }
+        }
     }
 }
 

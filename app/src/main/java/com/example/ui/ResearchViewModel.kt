@@ -31,6 +31,7 @@ import com.example.updater.Sha256VerificationResult
 import com.example.updater.SigningInfoHelper
 import com.example.updater.UpdateCheckResult
 import com.example.updater.UpdateDownloadState
+import com.example.updater.UpdatePreferences
 import com.example.updater.VersionComparator
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -56,16 +57,22 @@ data class ActiveTaskState(
 )
 
 data class UpdaterUiState(
-    val hasStoredToken: Boolean = false,
-    val isValidatingToken: Boolean = false,
     val isCheckingUpdates: Boolean = false,
-    val validationMessage: String? = null,
-    val validationSuccess: Boolean? = null,
-    val checkResult: UpdateCheckResult = UpdateCheckResult.NotConfigured,
+    val checkResult: UpdateCheckResult = UpdateCheckResult.Idle,
     val downloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     val needsUnknownSourcesPermission: Boolean = false,
-    val installedCertSha256: String? = null
-)
+    val lastCheckedAtMs: Long = 0L,
+    val dismissedReleaseTag: String? = null
+) {
+    val availableRelease: AvailableReleaseInfo?
+        get() = (checkResult as? UpdateCheckResult.UpdateAvailable)?.release
+
+    val shouldShowHomeBanner: Boolean
+        get() {
+            val rel = availableRelease ?: return false
+            return rel.tagName != dismissedReleaseTag
+        }
+}
 
 class ResearchViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -75,6 +82,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     private val rhubManager = RhubFormatManager()
     private val textImportManager = TextImportManager(rhubManager)
     private val tokenStore = SecureTokenStore(application)
+    private val updatePreferences = UpdatePreferences(application)
     private val installedCertSha256 = SigningInfoHelper.getInstalledCertSha256(application)
     private val updateClient = GitHubUpdateClient(
         installedCertSha256 = installedCertSha256
@@ -87,13 +95,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
 
     private val extractionJobs = mutableMapOf<String, Job>()
     private var updateDownloadJob: Job? = null
-
-    init {
-        viewModelScope.launch(Dispatchers.IO) {
-            apkDownloader.cleanupOldUpdates()
-            imageAssetManager.cleanupTempFiles()
-        }
-    }
+    private var updateCheckJob: Job? = null
 
     val researches: StateFlow<List<ResearchRecord>> = repository.observeAll()
         .stateIn(
@@ -107,17 +109,27 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
 
     private val _updaterState = MutableStateFlow(
         UpdaterUiState(
-            hasStoredToken = tokenStore.hasToken(),
-            checkResult = if (tokenStore.hasToken()) {
-                UpdateCheckResult.UpToDate(latestTag = null)
-            } else {
-                UpdateCheckResult.NotConfigured
-            },
+            checkResult = UpdateCheckResult.Idle,
             needsUnknownSourcesPermission = !ApkInstallerHelper.canInstallPackages(application),
-            installedCertSha256 = installedCertSha256
+            lastCheckedAtMs = updatePreferences.lastCheckAtMs(),
+            dismissedReleaseTag = updatePreferences.dismissedReleaseTag()
         )
     )
     val updaterState: StateFlow<UpdaterUiState> = _updaterState.asStateFlow()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            // Limpiar cualquier credencial heredada de versiones anteriores
+            if (tokenStore.hasToken()) {
+                tokenStore.clearToken()
+            }
+            apkDownloader.cleanupOldUpdates()
+            imageAssetManager.cleanupTempFiles()
+        }
+        if (updatePreferences.shouldAutoCheck()) {
+            checkForUpdates(isManual = false)
+        }
+    }
 
     private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
@@ -464,119 +476,60 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun saveAndValidateGitHubToken(rawToken: String) {
-        val clean = rawToken.trim()
-        if (clean.isEmpty()) {
-            _updaterState.update {
-                it.copy(
-                    validationMessage = "Introduce un token personal de GitHub.",
-                    validationSuccess = false
-                )
-            }
-            return
-        }
-
-        viewModelScope.launch {
-            _updaterState.update {
-                it.copy(
-                    isValidatingToken = true,
-                    validationMessage = null,
-                    validationSuccess = null
-                )
-            }
-            val validation = updateClient.validateToken(clean)
-            if (validation.isValid) {
-                val saveResult = tokenStore.saveToken(clean)
-                if (saveResult.isSuccess) {
-                    _updaterState.update {
-                        it.copy(
-                            hasStoredToken = true,
-                            isValidatingToken = false,
-                            validationMessage = "${validation.message} Token cifrado con Android Keystore.",
-                            validationSuccess = true
-                        )
-                    }
-                } else {
-                    _updaterState.update {
-                        it.copy(
-                            isValidatingToken = false,
-                            validationMessage = saveResult.exceptionOrNull()?.message
-                                ?: "Error al cifrar el token.",
-                            validationSuccess = false
-                        )
-                    }
-                }
-            } else {
-                _updaterState.update {
-                    it.copy(
-                        isValidatingToken = false,
-                        validationMessage = validation.message,
-                        validationSuccess = false
-                    )
-                }
-            }
-        }
-    }
-
-    fun checkGitHubUpdates() {
-        val token = tokenStore.getToken()
-        if (token.isNullOrBlank()) {
-            _updaterState.update {
-                it.copy(
-                    hasStoredToken = false,
-                    checkResult = UpdateCheckResult.NotConfigured
-                )
-            }
-            emitMessage("Configura primero un token de acceso de GitHub.")
-            return
-        }
-
-        viewModelScope.launch {
+    fun checkForUpdates(isManual: Boolean = true) {
+        if (updateCheckJob?.isActive == true) return
+        updateCheckJob = viewModelScope.launch {
             _updaterState.update { it.copy(isCheckingUpdates = true) }
-            val result = updateClient.checkForUpdates(token)
-            _updaterState.update {
-                it.copy(
+            val result = updateClient.checkForUpdates()
+            val now = System.currentTimeMillis()
+            if (result is UpdateCheckResult.UpToDate || result is UpdateCheckResult.UpdateAvailable) {
+                updatePreferences.recordCheck(now)
+            }
+            val latestDismissed = updatePreferences.dismissedReleaseTag()
+            if (result is UpdateCheckResult.UpdateAvailable && latestDismissed != result.release.tagName) {
+                // Nueva versión distinta a la descartada: volver a mostrar el aviso
+                if (latestDismissed != null) {
+                    updatePreferences.clearDismissed()
+                }
+            }
+            _updaterState.update { prev ->
+                prev.copy(
                     isCheckingUpdates = false,
-                    checkResult = result
+                    checkResult = result,
+                    lastCheckedAtMs = if (result is UpdateCheckResult.UpToDate || result is UpdateCheckResult.UpdateAvailable) now else prev.lastCheckedAtMs,
+                    dismissedReleaseTag = updatePreferences.dismissedReleaseTag()
                 )
             }
             when (result) {
-                is UpdateCheckResult.UpdateAvailable ->
-                    emitMessage("Nueva versión disponible: ${VersionComparator.displayVersionLabel(result.release.tagName)}")
-                is UpdateCheckResult.UpToDate ->
-                    emitMessage(
-                        if (result.latestTag != null) {
-                            "Tienes la versión más reciente (${AppInfo.PUBLIC_VERSION})."
-                        } else {
-                            "No hay releases publicadas todavía en ${AppInfo.REPO_FULL_NAME}."
-                        }
-                    )
-                is UpdateCheckResult.Error -> emitMessage(result.message)
-                UpdateCheckResult.NotConfigured -> Unit
+                is UpdateCheckResult.UpdateAvailable -> {
+                    if (isManual) {
+                        emitMessage("Hay una nueva versión disponible: ${result.release.displayVersion}.")
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    if (isManual) {
+                        emitMessage("Tienes la versión más reciente.")
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    if (isManual) {
+                        emitMessage(result.message)
+                    }
+                }
+                UpdateCheckResult.Idle -> Unit
             }
         }
     }
 
-    fun clearGitHubToken() {
-        updateDownloadJob?.cancel()
-        tokenStore.clearToken()
-        viewModelScope.launch(Dispatchers.IO) { apkDownloader.cleanupOldUpdates() }
-        _updaterState.value = UpdaterUiState(
-            hasStoredToken = false,
-            checkResult = UpdateCheckResult.NotConfigured,
-            validationMessage = "Credenciales de GitHub eliminadas del dispositivo.",
-            validationSuccess = null,
-            downloadState = UpdateDownloadState.Idle,
-            needsUnknownSourcesPermission = !ApkInstallerHelper.canInstallPackages(getApplication()),
-            installedCertSha256 = installedCertSha256
-        )
-        emitMessage("Token eliminado.")
+    fun dismissUpdateBanner() {
+        val tag = _updaterState.value.availableRelease?.tagName ?: return
+        updatePreferences.dismissRelease(tag)
+        _updaterState.update { it.copy(dismissedReleaseTag = tag) }
     }
 
     fun startApkDownload(release: AvailableReleaseInfo, resumeIfPossible: Boolean = true) {
-        val token = tokenStore.getToken()
-        if (token.isNullOrBlank()) {
-            emitMessage("Configura primero un token de acceso de GitHub.")
+        if (!release.hasDownloadableApk) {
+            emitMessage("Esta actualización no incluye un archivo de instalación disponible.")
             return
         }
         updateDownloadJob?.cancel()
@@ -598,7 +551,6 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
             try {
                 val outcome = apkDownloader.downloadAndVerify(
                     release = release,
-                    token = token,
                     allowResume = resumeIfPossible,
                     onProgress = { downloaded, total, isResumed ->
                         _updaterState.update { prev ->
@@ -632,7 +584,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                         prev.copy(
                             downloadState = UpdateDownloadState.Verifying(
                                 releaseTag = release.tagName,
-                                stepLabel = "Comprobando paquete, versionCode y firma…"
+                                stepLabel = "Comprobando compatibilidad con tu dispositivo…"
                             )
                         )
                     }
@@ -659,23 +611,20 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                                 needsUnknownSourcesPermission = !ApkInstallerHelper.canInstallPackages(getApplication())
                             )
                         }
-                        emitMessage("Actualización descargada y verificada. Revisa y confirma la instalación.")
+                        emitMessage("Actualización lista para instalar. Confirma en la pantalla de Android.")
                     } else {
-                        // Elimina APK incompatible por seguridad para no dejar residuos inservibles
                         withContext(Dispatchers.IO) { apkFile.delete() }
                         _updaterState.update { prev ->
                             prev.copy(
                                 downloadState = UpdateDownloadState.Failed(
                                     releaseTag = release.tagName,
-                                    reason = compatibility.message,
-                                    computedSha256 = shaResult.computedSha256,
-                                    expectedSha256 = shaResult.expectedSha256,
+                                    reason = compatibility.userFriendlyMessage,
                                     compatibility = compatibility,
                                     canRetry = false
                                 )
                             )
                         }
-                        emitMessage(compatibility.message)
+                        emitMessage(compatibility.userFriendlyMessage)
                     }
                 } else if (outcome.wasInterrupted) {
                     _updaterState.update { prev ->
@@ -685,26 +634,18 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                                 fileName = fileName,
                                 bytesDownloaded = outcome.bytesDownloaded,
                                 totalBytes = outcome.totalBytes,
-                                reason = outcome.errorMessage ?: "Descarga interrumpida.",
+                                reason = outcome.errorMessage ?: "Se interrumpió la descarga.",
                                 canResume = outcome.canResume
                             )
                         )
                     }
                     emitMessage("Descarga interrumpida. Puedes reanudarla.")
                 } else {
-                    val computed = when (shaResult) {
-                        is Sha256VerificationResult.Mismatch -> shaResult.computedSha256
-                        is Sha256VerificationResult.MissingReference -> shaResult.computedSha256
-                        else -> null
-                    }
-                    val expected = (shaResult as? Sha256VerificationResult.Mismatch)?.expectedSha256
                     _updaterState.update { prev ->
                         prev.copy(
                             downloadState = UpdateDownloadState.Failed(
                                 releaseTag = release.tagName,
                                 reason = outcome.errorMessage ?: "No se pudo completar la descarga.",
-                                computedSha256 = computed,
-                                expectedSha256 = expected,
                                 canRetry = true
                             )
                         )
@@ -720,12 +661,12 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                             fileName = fileName,
                             bytesDownloaded = savedBytes,
                             totalBytes = release.apkSizeBytes ?: 0L,
-                            reason = "Descarga pausada por el usuario.",
+                            reason = "Descarga en pausa.",
                             canResume = savedBytes > 0L
                         )
                     )
                 }
-                emitMessage("Descarga pausada.")
+                emitMessage("Descarga en pausa.")
             } finally {
                 updateDownloadJob = null
             }
@@ -742,7 +683,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
             apkDownloader.cleanupOldUpdates()
         }
         _updaterState.update { it.copy(downloadState = UpdateDownloadState.Idle) }
-        emitMessage("Archivo temporal de actualización eliminado.")
+        emitMessage("Archivo temporal eliminado.")
     }
 
     fun refreshInstallPermissionState() {
@@ -756,27 +697,27 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
             val intent = ApkInstallerHelper.createUnknownSourcesSettingsIntent(getApplication())
             getApplication<Application>().startActivity(intent)
         }.onFailure {
-            emitMessage("No se pudieron abrir los ajustes de instalación de apps desconocidas.")
+            emitMessage("No se pudieron abrir los ajustes de instalación del sistema.")
         }
     }
 
     fun installVerifiedUpdate() {
         val state = _updaterState.value.downloadState
         if (state !is UpdateDownloadState.ReadyToInstall) {
-            emitMessage("No hay una actualización verificada lista para instalar.")
+            emitMessage("No hay una actualización lista para instalar.")
             return
         }
-        when (val result = ApkInstallerHelper.launchInstaller(getApplication(), state.apkFile)) {
+        when (ApkInstallerHelper.launchInstaller(getApplication(), state.apkFile)) {
             LaunchInstallResult.Launched -> {
-                emitMessage("Abriendo instalador de Android. Confirma para actualizar sin perder tus datos.")
+                emitMessage("Confirma la actualización en Android para conservar tus datos.")
             }
             LaunchInstallResult.NeedsUnknownSourcesPermission -> {
                 _updaterState.update { it.copy(needsUnknownSourcesPermission = true) }
-                emitMessage("Autoriza la instalación de apps desconocidas para continuar.")
+                emitMessage("Permite instalar aplicaciones desde Research Hub para continuar.")
                 openUnknownSourcesSettings()
             }
             is LaunchInstallResult.Error -> {
-                emitMessage(result.message)
+                emitMessage("No se pudo abrir el instalador de Android. Inténtalo de nuevo.")
             }
         }
     }
@@ -796,6 +737,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         extractionJobs.values.forEach { it.cancel() }
         updateDownloadJob?.cancel()
+        updateCheckJob?.cancel()
         super.onCleared()
     }
 }

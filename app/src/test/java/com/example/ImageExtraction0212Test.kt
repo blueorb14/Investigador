@@ -197,6 +197,7 @@ class ImageExtraction0212Test {
         try {
             val manager = ImageAssetManager(
                 imagesRootDir = tempRoot,
+                allowLocalAddressesForTesting = true,
                 maxImageBytes = 1024L,
                 maxTotalBytesPerResearch = 4096L
             )

@@ -231,6 +231,7 @@ class RhubFormatManager(
                         entryName.removePrefix("images/").substringBeforeLast('.')
                     )
                     val targetFile = File(destDir, "$baseName.${magic.extension}")
+                    if (!ImageAssetManager.isInsideDirectory(targetFile, destDir)) continue
                     targetFile.writeBytes(bytes)
                     restoredPaths[entryName] = targetFile to magic
                 }
@@ -259,8 +260,16 @@ class RhubFormatManager(
                                     errorReason = if (targetImagesDir != null) "Imagen no incluida o inválida dentro del paquete RHUB." else null
                                 )
                             }
-                        } else if (!ref.isNullOrBlank() && !File(ref).isFile) {
-                            img.copy(localPath = null)
+                        } else if (!ref.isNullOrBlank()) {
+                            // Seguridad 0.3: nunca confiar en rutas locales arbitrarias provenientes de un archivo .rhub externo
+                            img.copy(
+                                localPath = null,
+                                downloadStatus = if (img.downloadStatus == ImageDownloadStatus.DOWNLOADED) {
+                                    ImageDownloadStatus.DETECTED
+                                } else {
+                                    img.downloadStatus
+                                }
+                            )
                         } else {
                             img
                         }

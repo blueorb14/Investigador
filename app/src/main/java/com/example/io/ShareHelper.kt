@@ -59,9 +59,23 @@ object ShareHelper {
         return uri.lastPathSegment?.substringAfterLast('/') ?: "documento"
     }
 
-    fun openExternalUrl(context: Context, url: String): Result<Unit> {
+    fun isAllowedExternalScheme(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
         return try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val scheme = java.net.URI(trimmed).scheme?.lowercase()
+            scheme == "http" || scheme == "https"
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun openExternalUrl(context: Context, url: String): Result<Unit> {
+        if (!isAllowedExternalScheme(url)) {
+            return Result.failure(IllegalArgumentException("Solo se pueden abrir enlaces HTTP o HTTPS."))
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)

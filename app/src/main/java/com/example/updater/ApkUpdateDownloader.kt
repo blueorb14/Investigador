@@ -12,7 +12,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -27,26 +26,21 @@ data class ApkDownloadOutcome(
 )
 
 /**
- * Descarga autenticada y verificada de APK desde GitHub Releases (repositorios privados/públicos).
+ * Descarga pública HTTPS y verificada de APK desde GitHub Releases oficiales
+ * sin requerir, almacenar ni incrustar tokens o credenciales.
  *
- * Características:
- * - Usa el endpoint de asset de la API de GitHub (`Accept: application/octet-stream`) con Bearer token.
- * - OkHttp retira automáticamente `Authorization` en redirecciones cross-origin (p. ej. S3).
- * - Soporta reanudación por `Range: bytes=<offset>-` sobre archivo `.part` cuando el servidor devuelve 206.
- * - Descarga y valida el `.sha256` complementario (con respaldo al hash publicado en notas de release).
- * - Elimina el APK temporal si el hash no coincide o si el archivo resulta inválido.
+ * Seguridad:
+ * - Solo admite dominios oficiales de GitHub por HTTPS (también en redirecciones).
+ * - Soporta reanudación por `Range` cuando el servidor la permite.
+ * - Comprueba el tamaño esperado si la Release lo informa y rechaza archivos incompletos.
+ * - Exige verificación SHA-256 mediante archivo `.sha256` o metadatos de la Release.
+ * - Elimina archivos temporales si la verificación falla.
  */
 class ApkUpdateDownloader(
     private val updatesDir: File,
     private val owner: String = AppInfo.REPO_OWNER,
     private val repo: String = AppInfo.REPO_NAME,
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .callTimeout(10, TimeUnit.MINUTES)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val client: OkHttpClient = defaultClient()
 ) {
     private val sha256LineRegex = Regex("""^\s*([0-9a-fA-F]{64})\b""")
 
@@ -75,34 +69,26 @@ class ApkUpdateDownloader(
 
     suspend fun downloadAndVerify(
         release: AvailableReleaseInfo,
-        token: String,
         allowResume: Boolean = true,
         onProgress: (bytesDownloaded: Long, totalBytes: Long, isResumed: Boolean) -> Unit,
         onVerifying: (stepLabel: String) -> Unit
     ): ApkDownloadOutcome = withContext(Dispatchers.IO) {
-        val cleanToken = token.trim()
-        if (cleanToken.isEmpty()) {
-            return@withContext ApkDownloadOutcome(
-                errorMessage = "Falta el token personal de GitHub para descargar desde el repositorio privado."
-            )
-        }
-
         val apkUrl = resolveAssetUrl(
-            assetId = release.apkAssetId,
-            browserUrl = release.apkDownloadUrl
+            browserUrl = release.apkDownloadUrl,
+            assetId = release.apkAssetId
         ) ?: return@withContext ApkDownloadOutcome(
-            errorMessage = "Esta release no contiene un archivo APK descargable."
+            errorMessage = "Esta actualización no incluye un archivo de instalación disponible."
         )
 
         if (!isAllowedDownloadUrl(apkUrl)) {
             return@withContext ApkDownloadOutcome(
-                errorMessage = "URL de descarga rechazada por seguridad (dominio no permitido)."
+                errorMessage = "La descarga fue bloqueada porque el origen no es confiable."
             )
         }
 
         if (!updatesDir.exists() && !updatesDir.mkdirs()) {
             return@withContext ApkDownloadOutcome(
-                errorMessage = "No se pudo crear la carpeta temporal de actualizaciones."
+                errorMessage = "No se pudo preparar el espacio temporal para la actualización."
             )
         }
 
@@ -117,7 +103,7 @@ class ApkUpdateDownloader(
             finalApk.delete()
         }
 
-        val expectedSize = release.apkSizeBytes ?: -1L
+        val expectedSize = release.apkSizeBytes?.takeIf { it > 0L } ?: -1L
         var bytesOnDisk = if (allowResume && partFile.exists()) partFile.length() else 0L
         if (expectedSize > 0L && bytesOnDisk > expectedSize) {
             partFile.delete()
@@ -127,8 +113,7 @@ class ApkUpdateDownloader(
         val downloadResult = try {
             performDownloadWithOptionalRetry(
                 url = apkUrl,
-                token = cleanToken,
-                useOctetStreamAccept = release.apkAssetId != null,
+                useOctetStreamAccept = apkUrl.contains("api.github.com/"),
                 partFile = partFile,
                 initialOffset = bytesOnDisk,
                 fallbackTotalBytes = expectedSize,
@@ -136,21 +121,21 @@ class ApkUpdateDownloader(
             )
         } catch (ce: CancellationException) {
             throw ce
-        } catch (ioe: IOException) {
+        } catch (_: IOException) {
             val savedBytes = if (partFile.exists()) partFile.length() else 0L
             return@withContext ApkDownloadOutcome(
                 bytesDownloaded = savedBytes,
                 totalBytes = expectedSize.coerceAtLeast(0L),
-                errorMessage = "Descarga interrumpida: ${ioe.message ?: "error de red"}.",
+                errorMessage = "Se perdió la conexión durante la descarga. Puedes reanudarla cuando tengas internet.",
                 wasInterrupted = true,
                 canResume = savedBytes > 0L
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             val savedBytes = if (partFile.exists()) partFile.length() else 0L
             return@withContext ApkDownloadOutcome(
                 bytesDownloaded = savedBytes,
                 totalBytes = expectedSize.coerceAtLeast(0L),
-                errorMessage = "Error durante la descarga: ${e.message ?: e.javaClass.simpleName}.",
+                errorMessage = "No se pudo completar la descarga. Inténtalo de nuevo.",
                 wasInterrupted = false,
                 canResume = savedBytes > 0L
             )
@@ -160,29 +145,39 @@ class ApkUpdateDownloader(
             return@withContext downloadResult
         }
 
-        // Verificación de integridad SHA-256
-        onVerifying("Verificando firma SHA-256…")
-        val computedSha = try {
-            computeFileSha256(partFile)
-        } catch (e: Exception) {
+        // Comprobar integridad de tamaño si la Release informa un tamaño esperado
+        val downloadedLength = partFile.length()
+        if (expectedSize > 0L && downloadedLength != expectedSize) {
             partFile.delete()
             return@withContext ApkDownloadOutcome(
-                errorMessage = "No se pudo calcular el hash SHA-256 local: ${e.message}."
+                bytesDownloaded = downloadedLength,
+                totalBytes = expectedSize,
+                errorMessage = "La descarga quedó incompleta y fue descartada. Intenta descargarla de nuevo."
             )
         }
 
-        val expectedRef = resolveExpectedSha256(release, cleanToken)
+        // Verificación obligatoria de integridad SHA-256
+        onVerifying("Verificando la integridad del archivo…")
+        val computedSha = try {
+            computeFileSha256(partFile)
+        } catch (_: Exception) {
+            partFile.delete()
+            return@withContext ApkDownloadOutcome(
+                errorMessage = "No se pudo verificar el archivo descargado. Inténtalo de nuevo."
+            )
+        }
+
+        val expectedRef = resolveExpectedSha256(release)
         if (expectedRef == null) {
-            // Sin referencia verificable, no permitimos instalar a ciegas
             partFile.delete()
             return@withContext ApkDownloadOutcome(
                 bytesDownloaded = downloadResult.bytesDownloaded,
                 totalBytes = downloadResult.totalBytes,
                 sha256Result = Sha256VerificationResult.MissingReference(
                     computedSha256 = computedSha,
-                    reason = "La release no incluye archivo .sha256 ni hash SHA-256 válido en sus notas."
+                    reason = "La publicación no incluye un código de verificación confiable."
                 ),
-                errorMessage = "Verificación SHA-256 omitida: la release no publica un hash verificable. Por seguridad, el APK temporal fue eliminado."
+                errorMessage = "Por seguridad, no se instaló la actualización porque no incluye verificación de integridad."
             )
         }
 
@@ -197,7 +192,7 @@ class ApkUpdateDownloader(
                     expectedSha256 = expectedHash,
                     sourceLabel = sourceLabel
                 ),
-                errorMessage = "El hash SHA-256 no coincide con $sourceLabel. El archivo fue descartado por seguridad."
+                errorMessage = "El archivo descargado no superó la comprobación de seguridad y fue eliminado. Puedes reintentar la descarga."
             )
         }
 
@@ -222,7 +217,6 @@ class ApkUpdateDownloader(
 
     private suspend fun performDownloadWithOptionalRetry(
         url: String,
-        token: String,
         useOctetStreamAccept: Boolean,
         partFile: File,
         initialOffset: Long,
@@ -236,8 +230,6 @@ class ApkUpdateDownloader(
             currentCoroutineContext().ensureActive()
             val reqBuilder = Request.Builder()
                 .url(url)
-                .header("Authorization", "Bearer $token")
-                .header("X-GitHub-Api-Version", "2022-11-28")
                 .header("User-Agent", "ResearchHub/${AppInfo.PUBLIC_VERSION}")
                 .header("Accept", if (useOctetStreamAccept) "application/octet-stream" else "*/*")
 
@@ -257,21 +249,18 @@ class ApkUpdateDownloader(
                                 return@use
                             }
                             return ApkDownloadOutcome(
-                                errorMessage = "No se pudo reanudar la descarga (HTTP 416)."
+                                errorMessage = "No se pudo reanudar la descarga. Inténtala desde cero."
                             )
                         }
-                        401 -> return ApkDownloadOutcome(
-                            errorMessage = "Token de GitHub inválido o expirado al descargar el APK (HTTP 401)."
-                        )
-                        403 -> return ApkDownloadOutcome(
-                            errorMessage = "Acceso denegado al asset de GitHub (HTTP 403). Verifica los permisos de contenido del token."
-                        )
                         404 -> return ApkDownloadOutcome(
-                            errorMessage = "No se encontró el archivo APK en la release (HTTP 404)."
+                            errorMessage = "El archivo de actualización ya no está disponible."
+                        )
+                        403, 429 -> return ApkDownloadOutcome(
+                            errorMessage = "El servidor está ocupado. Intenta descargar la actualización más tarde."
                         )
                         in 200..299 -> {
                             val body = response.body ?: return ApkDownloadOutcome(
-                                errorMessage = "GitHub devolvió una respuesta vacía al descargar el APK."
+                                errorMessage = "La descarga no recibió datos válidos. Inténtalo de nuevo."
                             )
                             val isPartial = response.code == 206 &&
                                 offset > 0L &&
@@ -303,6 +292,13 @@ class ApkUpdateDownloader(
                                         if (read == -1) break
                                         output.write(buffer, 0, read)
                                         downloaded += read
+                                        if (downloaded > MAX_APK_BYTES) {
+                                            output.flush()
+                                            partFile.delete()
+                                            return ApkDownloadOutcome(
+                                                errorMessage = "El archivo de actualización supera el tamaño máximo permitido."
+                                            )
+                                        }
                                         val now = System.currentTimeMillis()
                                         if (now - lastEmitTime >= 120L || (totalBytes > 0L && downloaded >= totalBytes)) {
                                             lastEmitTime = now
@@ -316,7 +312,7 @@ class ApkUpdateDownloader(
                             if (downloaded <= 0L) {
                                 partFile.delete()
                                 return ApkDownloadOutcome(
-                                    errorMessage = "El archivo descargado está vacío (0 bytes)."
+                                    errorMessage = "El archivo descargado está vacío. Inténtalo de nuevo."
                                 )
                             }
 
@@ -328,7 +324,7 @@ class ApkUpdateDownloader(
                         else -> return ApkDownloadOutcome(
                             bytesDownloaded = if (partFile.exists()) partFile.length() else 0L,
                             totalBytes = fallbackTotalBytes.coerceAtLeast(0L),
-                            errorMessage = "Error al descargar el APK desde GitHub (HTTP ${response.code}).",
+                            errorMessage = "No se pudo descargar la actualización en este momento. Inténtalo más tarde.",
                             canResume = partFile.exists() && partFile.length() > 0L
                         )
                     }
@@ -340,42 +336,29 @@ class ApkUpdateDownloader(
         }
     }
 
-    private fun resolveExpectedSha256(
-        release: AvailableReleaseInfo,
-        token: String
-    ): Pair<String, String>? {
-        // 1. Priorizar el archivo .sha256 oficial adjunto a la Release
-        val shaUrl = resolveAssetUrl(release.sha256AssetId, release.sha256DownloadUrl)
+    private fun resolveExpectedSha256(release: AvailableReleaseInfo): Pair<String, String>? {
+        val shaUrl = resolveAssetUrl(release.sha256DownloadUrl, release.sha256AssetId)
         if (shaUrl != null && isAllowedDownloadUrl(shaUrl)) {
             val fetchedHash = fetchSha256File(
                 url = shaUrl,
-                token = token,
-                useOctetStreamAccept = release.sha256AssetId != null
+                useOctetStreamAccept = shaUrl.contains("api.github.com/")
             )
             if (fetchedHash != null) {
-                val label = release.sha256AssetName ?: "archivo .sha256"
-                return fetchedHash to label
+                return fetchedHash to "archivo de verificación"
             }
         }
 
-        // 2. Respaldo al hash publicado en las notas dinámicas de CI
         val metaHash = release.apkSha256?.trim()?.lowercase()
         if (metaHash != null && metaHash.matches(Regex("^[0-9a-f]{64}$"))) {
-            return metaHash to "notas de la release"
+            return metaHash to "metadatos de la publicación"
         }
 
         return null
     }
 
-    private fun fetchSha256File(
-        url: String,
-        token: String,
-        useOctetStreamAccept: Boolean
-    ): String? {
+    private fun fetchSha256File(url: String, useOctetStreamAccept: Boolean): String? {
         val request = Request.Builder()
             .url(url)
-            .header("Authorization", "Bearer $token")
-            .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "ResearchHub/${AppInfo.PUBLIC_VERSION}")
             .header("Accept", if (useOctetStreamAccept) "application/octet-stream" else "text/plain")
             .get()
@@ -398,26 +381,17 @@ class ApkUpdateDownloader(
             .firstOrNull()
     }
 
-    internal fun resolveAssetUrl(assetId: Long?, browserUrl: String?): String? {
+    internal fun resolveAssetUrl(browserUrl: String?, assetId: Long?): String? {
+        val cleanBrowser = browserUrl?.takeIf { it.isNotBlank() }
+        if (cleanBrowser != null) return cleanBrowser
         if (assetId != null && assetId > 0L) {
             return "https://api.github.com/repos/$owner/$repo/releases/assets/$assetId"
         }
-        return browserUrl?.takeIf { it.isNotBlank() }
+        return null
     }
 
-    internal fun isAllowedDownloadUrl(url: String): Boolean {
-        return try {
-            val uri = URI(url)
-            if (!uri.scheme.equals("https", ignoreCase = true)) return false
-            val host = uri.host?.lowercase() ?: return false
-            host == "api.github.com" ||
-                host == "github.com" ||
-                host.endsWith(".github.com") ||
-                host.endsWith(".githubusercontent.com")
-        } catch (_: Exception) {
-            false
-        }
-    }
+    internal fun isAllowedDownloadUrl(url: String): Boolean =
+        ReleaseMetadataParser.isAllowedGitHubHttpsHost(url)
 
     private fun contentRangeMatchesOffset(contentRange: String?, offset: Long): Boolean {
         if (contentRange.isNullOrBlank()) return false
@@ -441,6 +415,17 @@ class ApkUpdateDownloader(
     }
 
     companion object {
+        const val MAX_APK_BYTES = 150L * 1024L * 1024L // 150 MB safety cap
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.MINUTES)
+            .addNetworkInterceptor(GitHubHttpsRedirectInterceptor)
+            .followRedirects(true)
+            .followSslRedirects(false)
+            .build()
+
         fun computeFileSha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(16 * 1024)

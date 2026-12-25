@@ -14,7 +14,7 @@ on:
         default: "true"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: research-hub-release-${{ github.ref }}
@@ -23,6 +23,8 @@ concurrency:
 jobs:
   test-build-release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Obtener código fuente
         uses: actions/checkout@v4
@@ -43,11 +45,13 @@ jobs:
         run: python3 .github/scripts/extract_release_meta.py read-config --gradle app/build.gradle.kts
 
       - name: Verificar que no se sobrescriba una etiqueta o release existente
+        if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.skip_existing_check != 'false' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TARGET_TAG: ${{ steps.cfg.outputs.release_tag }}
         run: |
-          if gh api "repos/${{ github.repository }}/releases/tags/${TARGET_TAG}" >/dev/null 2>&1; then
+          if gh api "repos/${GH_REPO}/releases/tags/${TARGET_TAG}" >/dev/null 2>&1; then
             echo "::error::La release '${TARGET_TAG}' ya existe. Incrementa FULL_VERSION/versionCode o realiza un nuevo commit antes de publicar."
             exit 1
           fi

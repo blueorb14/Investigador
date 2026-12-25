@@ -2,13 +2,16 @@ package com.example.updater
 
 import com.example.AppInfo
 import com.example.BuildConfig
+import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 data class ParsedReleaseMetadata(
@@ -44,6 +47,21 @@ object ReleaseMetadataParser {
             url.equals("https://github.com/$owner/$repo", ignoreCase = true)
     }
 
+    fun isAllowedGitHubHttpsHost(url: String): Boolean {
+        return try {
+            val uri = URI(url)
+            if (!uri.scheme.equals("https", ignoreCase = true)) return false
+            if (uri.rawUserInfo != null) return false
+            val host = uri.host?.lowercase() ?: return false
+            host == "api.github.com" ||
+                host == "github.com" ||
+                host.endsWith(".github.com") ||
+                host.endsWith(".githubusercontent.com")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun evaluateCompatibilityWarning(
         meta: ParsedReleaseMetadata,
         currentApplicationId: String,
@@ -51,26 +69,48 @@ object ReleaseMetadataParser {
         installedCertSha256: String? = null
     ): String? {
         if (!meta.applicationId.isNullOrBlank() && meta.applicationId != currentApplicationId) {
-            return "El paquete de la release (${meta.applicationId}) no coincide con el instalado ($currentApplicationId)."
+            return "El paquete de la actualización no coincide con la aplicación instalada."
         }
         if (meta.versionCode != null && meta.versionCode <= currentVersionCode) {
-            return "El versionCode publicado (${meta.versionCode}) no supera al instalado ($currentVersionCode); Android podría rechazar la actualización."
+            return "La versión publicada no es más reciente que la instalada."
         }
         val normInstalled = installedCertSha256?.replace(":", "")?.trim()?.lowercase()
         val normRelease = meta.certSha256?.replace(":", "")?.trim()?.lowercase()
         if (!normInstalled.isNullOrBlank() && !normRelease.isNullOrBlank() && normInstalled != normRelease) {
-            return "La firma de la release no coincide con la instalación actual; Android impedirá actualizar directamente sin desinstalar."
+            return "La firma de esta actualización no coincide con la instalación actual."
         }
         return null
     }
 }
 
 /**
- * Cliente de consulta para Releases de GitHub (compatible con repositorio privado).
- *
- * A partir de 0.1.2 (distribución privada fuera de Google Play Creator Program),
- * aporta metadatos verificables (asset IDs de APK y .sha256, SHA-256, versionCode y firma)
- * consumidos por [ApkUpdateDownloader] y [ApkInstallerHelper].
+ * Interceptor que asegura que las consultas y redirecciones del actualizador
+ * permanezcan exclusivamente en HTTPS y dominios oficiales de GitHub.
+ */
+object GitHubHttpsRedirectInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): okhttp3.Response {
+        val req = chain.request()
+        if (!ReleaseMetadataParser.isAllowedGitHubHttpsHost(req.url.toString())) {
+            throw IOException("Destino de actualización no permitido por seguridad.")
+        }
+        val response = chain.proceed(req)
+        if (response.isRedirect) {
+            val location = response.header("Location")
+            if (!location.isNullOrBlank()) {
+                val resolved = req.url.resolve(location)?.toString()
+                if (resolved == null || !ReleaseMetadataParser.isAllowedGitHubHttpsHost(resolved)) {
+                    response.close()
+                    throw IOException("Redirección de actualización no permitida por seguridad.")
+                }
+            }
+        }
+        return response
+    }
+}
+
+/**
+ * Cliente público HTTPS para consultar las Releases oficiales de Research Hub
+ * sin solicitar, almacenar ni incrustar tokens o credenciales de GitHub.
  */
 class GitHubUpdateClient(
     private val owner: String = AppInfo.REPO_OWNER,
@@ -79,28 +119,19 @@ class GitHubUpdateClient(
     private val currentVersionCode: Int = AppInfo.VERSION_CODE,
     private val currentApplicationId: String = BuildConfig.APPLICATION_ID,
     private val installedCertSha256: String? = null,
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
-        .build(),
+    private val allowPrereleases: Boolean = false,
+    private val client: OkHttpClient = defaultClient(),
     private val moshi: Moshi = Moshi.Builder().build()
 ) {
-    private val repoAdapter = moshi.adapter(GitHubRepoResponse::class.java)
     private val releasesAdapter = moshi.adapter<List<GitHubReleaseResponse>>(
         Types.newParameterizedType(List::class.java, GitHubReleaseResponse::class.java)
     )
 
-    suspend fun validateToken(token: String): TokenValidationResult = withContext(Dispatchers.IO) {
-        val cleanToken = token.trim()
-        if (cleanToken.isEmpty()) {
-            return@withContext TokenValidationResult(false, "Introduce un token de acceso personal de GitHub.")
-        }
-
+    suspend fun checkForUpdates(): UpdateCheckResult = withContext(Dispatchers.IO) {
+        val endpoint = "https://api.github.com/repos/$owner/$repo/releases?per_page=30"
         val request = Request.Builder()
-            .url("https://api.github.com/repos/$owner/$repo")
+            .url(endpoint)
             .header("Accept", "application/vnd.github+json")
-            .header("Authorization", "Bearer $cleanToken")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "ResearchHub/${AppInfo.PUBLIC_VERSION}")
             .get()
@@ -111,73 +142,40 @@ class GitHubUpdateClient(
                 when (response.code) {
                     200 -> {
                         val bodyStr = response.body?.string().orEmpty()
-                        val repoInfo = repoAdapter.fromJson(bodyStr)
-                        if (repoInfo != null) {
-                            val visibility = if (repoInfo.isPrivate) "privado" else "público"
-                            TokenValidationResult(
-                                isValid = true,
-                                message = "Acceso verificado al repositorio ${repoInfo.fullName} ($visibility).",
-                                repoIsPrivate = repoInfo.isPrivate
-                            )
-                        } else {
-                            TokenValidationResult(
-                                isValid = false,
-                                message = "Respuesta inesperada de GitHub al validar el repositorio."
+                        if (bodyStr.isBlank()) {
+                            return@withContext UpdateCheckResult.Error(
+                                message = "No se pudo leer la información de actualizaciones. Inténtalo más tarde.",
+                                kind = UpdateErrorKind.INVALID_RESPONSE
                             )
                         }
-                    }
-                    401 -> TokenValidationResult(
-                        isValid = false,
-                        message = "Token inválido o expirado (HTTP 401)."
-                    )
-                    403 -> TokenValidationResult(
-                        isValid = false,
-                        message = "Acceso denegado o límite de API alcanzado (HTTP 403). Verifica los permisos del token."
-                    )
-                    404 -> TokenValidationResult(
-                        isValid = false,
-                        message = "Repositorio $owner/$repo no encontrado o el token no tiene acceso a él (HTTP 404)."
-                    )
-                    else -> TokenValidationResult(
-                        isValid = false,
-                        message = "GitHub devolvió HTTP ${response.code} al validar el acceso."
-                    )
-                }
-            }
-        } catch (e: IOException) {
-            TokenValidationResult(
-                isValid = false,
-                message = "Error de red al conectar con GitHub: ${e.message ?: "sin conexión"}."
-            )
-        }
-    }
+                        val parsedReleases = try {
+                            releasesAdapter.fromJson(bodyStr)
+                        } catch (_: JsonDataException) {
+                            return@withContext UpdateCheckResult.Error(
+                                message = "No se pudo interpretar la información de actualizaciones. Inténtalo más tarde.",
+                                kind = UpdateErrorKind.INVALID_RESPONSE
+                            )
+                        } catch (_: IOException) {
+                            return@withContext UpdateCheckResult.Error(
+                                message = "No se pudo interpretar la información de actualizaciones. Inténtalo más tarde.",
+                                kind = UpdateErrorKind.INVALID_RESPONSE
+                            )
+                        } ?: return@withContext UpdateCheckResult.Error(
+                            message = "No se pudo interpretar la información de actualizaciones. Inténtalo más tarde.",
+                            kind = UpdateErrorKind.INVALID_RESPONSE
+                        )
 
-    suspend fun checkForUpdates(token: String?): UpdateCheckResult = withContext(Dispatchers.IO) {
-        if (token.isNullOrBlank()) {
-            return@withContext UpdateCheckResult.NotConfigured
-        }
-
-        val request = Request.Builder()
-            .url("https://api.github.com/repos/$owner/$repo/releases?per_page=30")
-            .header("Accept", "application/vnd.github+json")
-            .header("Authorization", "Bearer ${token.trim()}")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "ResearchHub/${AppInfo.PUBLIC_VERSION}")
-            .get()
-            .build()
-
-        try {
-            client.newCall(request).execute().use { response ->
-                when (response.code) {
-                    200 -> {
-                        val bodyStr = response.body?.string().orEmpty()
-                        val releases = releasesAdapter.fromJson(bodyStr).orEmpty()
+                        val validReleases = parsedReleases
                             .filter { !it.isDraft }
+                            .filter { allowPrereleases || !it.isPrerelease }
+                            .filter { VersionComparator.isValidVersionTag(it.tagName) }
                             .filter { ReleaseMetadataParser.isAllowedRepositoryUrl(it.htmlUrl, owner, repo) }
-                        if (releases.isEmpty()) {
+
+                        if (validReleases.isEmpty()) {
                             return@withContext UpdateCheckResult.UpToDate(latestTag = null)
                         }
-                        val best = releases.maxWithOrNull { a, b ->
+
+                        val best = validReleases.maxWithOrNull { a, b ->
                             val byVersion = VersionComparator.compareVersions(a.tagName, b.tagName)
                             if (byVersion != 0) {
                                 byVersion
@@ -203,12 +201,13 @@ class GitHubUpdateClient(
                             return@withContext UpdateCheckResult.UpToDate(latestTag = best.tagName)
                         }
 
-                        val apkAsset = best.assets.firstOrNull {
-                            it.name.endsWith(".apk", ignoreCase = true)
+                        val apkAsset = selectApkAsset(best.assets)
+                        val sha256Asset = selectCompanionSha256Asset(best.assets, apkAsset)
+                        val safeApkUrl = apkAsset?.browserDownloadUrl?.takeIf {
+                            ReleaseMetadataParser.isAllowedGitHubHttpsHost(it)
                         }
-                        val sha256Asset = best.assets.firstOrNull { asset ->
-                            val lower = asset.name.lowercase()
-                            lower.endsWith(".sha256") || lower.endsWith(".sha256.txt")
+                        val safeShaUrl = sha256Asset?.browserDownloadUrl?.takeIf {
+                            ReleaseMetadataParser.isAllowedGitHubHttpsHost(it)
                         }
                         val warning = ReleaseMetadataParser.evaluateCompatibilityWarning(
                             meta = bestMeta,
@@ -223,17 +222,17 @@ class GitHubUpdateClient(
                         } else {
                             null
                         }
+
                         UpdateCheckResult.UpdateAvailable(
                             AvailableReleaseInfo(
                                 tagName = best.tagName,
                                 title = best.name?.takeIf { it.isNotBlank() } ?: best.tagName,
-                                notes = best.body?.trim().orEmpty()
-                                    .ifEmpty { "Sin notas de versión publicadas." },
+                                notes = best.body?.trim().orEmpty(),
                                 publishedAt = best.publishedAt,
                                 htmlUrl = best.htmlUrl,
                                 apkAssetName = apkAsset?.name,
                                 apkSizeBytes = apkAsset?.sizeBytes,
-                                apkDownloadUrl = apkAsset?.browserDownloadUrl,
+                                apkDownloadUrl = safeApkUrl,
                                 isNewerThanCurrent = true,
                                 apkSha256 = bestMeta.apkSha256,
                                 releaseVersionCode = bestMeta.versionCode,
@@ -244,18 +243,74 @@ class GitHubUpdateClient(
                                 certCompatible = certCompatible,
                                 sha256AssetId = sha256Asset?.id,
                                 sha256AssetName = sha256Asset?.name,
-                                sha256DownloadUrl = sha256Asset?.browserDownloadUrl
+                                sha256DownloadUrl = safeShaUrl,
+                                isPrerelease = best.isPrerelease
                             )
                         )
                     }
-                    401 -> UpdateCheckResult.Error("Token de GitHub inválido o revocado (HTTP 401).")
-                    403 -> UpdateCheckResult.Error("Acceso denegado o límite de peticiones de GitHub alcanzado (HTTP 403).")
-                    404 -> UpdateCheckResult.Error("No se encontró $owner/$repo o no tienes permiso de lectura (HTTP 404).")
-                    else -> UpdateCheckResult.Error("Error al consultar releases en GitHub (HTTP ${response.code}).")
+                    404 -> UpdateCheckResult.Error(
+                        message = "Las actualizaciones automáticas todavía no están disponibles. Inténtalo más tarde.",
+                        kind = UpdateErrorKind.NOT_AVAILABLE_YET
+                    )
+                    403, 429 -> UpdateCheckResult.Error(
+                        message = "El servicio de actualizaciones está ocupado en este momento. Inténtalo más tarde.",
+                        kind = UpdateErrorKind.RATE_LIMITED
+                    )
+                    in 500..599 -> UpdateCheckResult.Error(
+                        message = "El servicio de actualizaciones no está disponible por ahora. Inténtalo más tarde.",
+                        kind = UpdateErrorKind.SERVER_ERROR
+                    )
+                    else -> UpdateCheckResult.Error(
+                        message = "No se pudo comprobar si hay actualizaciones en este momento.",
+                        kind = UpdateErrorKind.SERVER_ERROR
+                    )
                 }
             }
-        } catch (e: IOException) {
-            UpdateCheckResult.Error("Error de conexión al consultar GitHub: ${e.message ?: "sin red"}.")
+        } catch (_: IOException) {
+            UpdateCheckResult.Error(
+                message = "No se pudo conectar para buscar actualizaciones. Revisa tu conexión a internet.",
+                kind = UpdateErrorKind.NO_CONNECTION
+            )
+        } catch (_: Exception) {
+            UpdateCheckResult.Error(
+                message = "No se pudo comprobar si hay actualizaciones en este momento.",
+                kind = UpdateErrorKind.SERVER_ERROR
+            )
+        }
+    }
+
+    internal fun selectApkAsset(assets: List<GitHubReleaseAsset>): GitHubReleaseAsset? {
+        val candidates = assets.filter { asset ->
+            val lower = asset.name.lowercase()
+            lower.endsWith(".apk") &&
+                !lower.endsWith(".sha256") &&
+                !lower.endsWith(".sha256.txt") &&
+                asset.sizeBytes >= 0L
+        }
+        if (candidates.isEmpty()) return null
+        return candidates.maxByOrNull { asset ->
+            var score = 0
+            if (asset.name.startsWith("ResearchHub", ignoreCase = true)) score += 4
+            if (asset.contentType.equals("application/vnd.android.package-archive", ignoreCase = true)) score += 2
+            if (ReleaseMetadataParser.isAllowedGitHubHttpsHost(asset.browserDownloadUrl)) score += 1
+            score
+        }
+    }
+
+    internal fun selectCompanionSha256Asset(
+        assets: List<GitHubReleaseAsset>,
+        apkAsset: GitHubReleaseAsset?
+    ): GitHubReleaseAsset? {
+        if (apkAsset != null) {
+            val exactNames = setOf(
+                "${apkAsset.name}.sha256".lowercase(),
+                "${apkAsset.name}.sha256.txt".lowercase()
+            )
+            assets.firstOrNull { it.name.lowercase() in exactNames }?.let { return it }
+        }
+        return assets.firstOrNull { asset ->
+            val lower = asset.name.lowercase()
+            lower.endsWith(".sha256") || lower.endsWith(".sha256.txt")
         }
     }
 
@@ -268,5 +323,16 @@ class GitHubUpdateClient(
             val kb = bytes / 1024.0
             String.format(java.util.Locale.US, "%.1f KB", kb)
         }
+    }
+
+    companion object {
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .addNetworkInterceptor(GitHubHttpsRedirectInterceptor)
+            .followRedirects(true)
+            .followSslRedirects(false)
+            .build()
     }
 }

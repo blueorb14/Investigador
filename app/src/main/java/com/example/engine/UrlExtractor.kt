@@ -120,7 +120,7 @@ class UrlExtractor(
                         httpStatusCode = code,
                         contentMimeType = mimeOnly,
                         status = SourceExtractionStatus.EMPTY_CONTENT,
-                        errorDetail = "Tipo de contenido no textual ($mimeOnly). Esta versión 0.1 extrae únicamente páginas HTML o texto plano."
+                        errorDetail = "Tipo de contenido no textual ($mimeOnly). Solo se admiten páginas HTML o texto plano."
                     )
                 }
 
@@ -493,11 +493,17 @@ class UrlExtractor(
     companion object {
         private const val MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 // 2 MB cap for moderate RAM devices
 
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+        fun defaultClient(allowLocalAddressesForTesting: Boolean = false): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .callTimeout(30, TimeUnit.SECONDS)
+            .dns(NetworkSecurityGuard.SafeDns(allowLocalAddressesForTesting = allowLocalAddressesForTesting))
+            .addNetworkInterceptor(
+                NetworkSecurityGuard.SafeRedirectInterceptor(
+                    allowLocalAddressesForTesting = allowLocalAddressesForTesting
+                )
+            )
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(false)

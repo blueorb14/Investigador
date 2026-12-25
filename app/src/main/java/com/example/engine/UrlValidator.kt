@@ -20,33 +20,19 @@ object UrlValidator {
             return UrlValidationResult.Invalid("La URL no debe contener espacios.")
         }
 
-        val uri = try {
-            URI(trimmed)
-        } catch (e: Exception) {
-            return UrlValidationResult.Invalid("Formato de URL no válido: ${e.message ?: "sintaxis incorrecta"}.")
+        val blockedReason = NetworkSecurityGuard.hasBlockedReason(trimmed)
+        if (blockedReason != null) {
+            return UrlValidationResult.Invalid(blockedReason)
         }
 
-        val scheme = uri.scheme?.lowercase()
-        if (scheme == null) {
-            return UrlValidationResult.Invalid(
-                "La URL debe incluir el esquema http:// o https://."
-            )
-        }
-        if (scheme != "http" && scheme != "https") {
-            return UrlValidationResult.Invalid(
-                "Esquema no permitido ($scheme). Solo se admiten URLs HTTP o HTTPS."
-            )
-        }
-
-        val host = uri.host
-        if (host.isNullOrBlank()) {
-            return UrlValidationResult.Invalid("La URL no contiene un dominio o host válido.")
-        }
+        val uri = URI(trimmed)
+        val scheme = uri.scheme.lowercase()
+        val host = uri.host.lowercase()
 
         return UrlValidationResult.Valid(
             normalizedUrl = uri.toString(),
             scheme = scheme,
-            host = host.lowercase()
+            host = host
         )
     }
 }

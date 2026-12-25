@@ -10,7 +10,7 @@ Se activa automáticamente con cada **`push` a la rama `main`**, con etiquetas `
 
 ## 1. Auditoría de firma actual (crítica para actualizar sin perder datos)
 
-Los APKs generados en la serie `0.1`–`0.2.1.4` comparten el mismo certificado `debug.keystore`:
+Los APKs generados en la serie `0.1`–`0.3` comparten el mismo certificado `debug.keystore`:
 - **Alias:** `androiddebugkey`
 - **DN del certificado:** `CN=Android Debug, O=Android, C=US`
 - **SHA-256:** `19:DE:4A:91:7D:35:89:99:72:83:0F:39:05:51:3B:12:44:20:0D:82:6D:CB:BD:77:45:B6:A7:1F:18:AD:17:A7`
@@ -46,7 +46,7 @@ Si deseas pasar a compilaciones **Release** firmadas con tu propia clave permane
 ## 3. Permisos requeridos del repositorio
 
 En **Settings → Actions → General → Workflow permissions**:
-- Selecciona **Read and write permissions** (el workflow también declara `permissions: contents: write` para publicar Releases).
+- Selecciona **Read and write permissions** (desde `0.3`, el workflow declara `permissions: contents: read` por defecto y eleva `contents: write` únicamente en el job de publicación).
 
 ---
 
@@ -67,14 +67,14 @@ En **Settings → Actions → General → Workflow permissions**:
 
 ## 5. Cómo detecta la nueva versión el actualizador interno
 
-- `GitHubUpdateClient` consulta `GET /repos/blueorb14/Investigador/releases?per_page=30` usando el token personal cifrado con Android Keystore (AES-256-GCM).
-- Filtra borradores (`draft`) y URLs que no pertenezcan a `https://github.com/blueorb14/Investigador/`.
-- `VersionComparator` elimina el prefijo `v` y todo lo posterior a `-` (por lo que `v0.1.1.1.0.2026-vc3-abc1234` se evalúa como `0.1.1.1.0.2026`).
+- `GitHubUpdateClient` consulta `GET /repos/blueorb14/Investigador/releases?per_page=30` por HTTPS público **sin** enviar ni solicitar tokens personales (`Authorization`).
+- Filtra borradores (`draft`), versiones previas (`prerelease` por defecto), tags inválidos y URLs que no pertenezcan a `https://github.com/blueorb14/Investigador/`.
+- **Atención (política `prerelease`):** el workflow actual sigue publicando builds Debug con `prerelease: true`. Si deseas que el actualizador integrado detecte automáticamente las próximas Releases como estables, cambia `prerelease` o coordina un canal dedicado tras validar en Moto G52.
+- `VersionComparator` soporta tanto tags de 6 segmentos (`0.2.1.4.0.2026`) como de 7 segmentos (`0.2.1.4.1.0.2026`).
 - Si dos compilaciones comparten la misma `FULL_VERSION`, desempata por `versionCode` (parseado de las notas) y después por `published_at`.
-- Si la release publicada tiene `versionCode` mayor que el instalado (incluso con la misma `FULL_VERSION`), la detecta como actualización disponible.
-- Muestra `versionCode`, huella SHA-256 abreviada y cualquier alerta de compatibilidad (`applicationId` distinto o `versionCode <= instalado`).
-- A partir de `0.1.2`, la app declara `REQUEST_INSTALL_PACKAGES`, descarga el APK autenticado con progreso/reanudación, verifica el hash SHA-256 e invoca el instalador nativo de Android (siempre con confirmación manual del usuario). Por ello esta compilación está pensada para distribución directa desde GitHub Releases y **no** es elegible para Google Play Creator Program.
-- *Endurecimiento CI recomendado:* las acciones de terceros en `.github/workflows/build-release-apk.yml` usan actualmente etiquetas mutables (`@v4`, `@v2`). Se recomienda fijarlas a su SHA de commit verificado en una revisión dedicada.
+- Muestra avisos claros en español sin exponer detalles técnicos internos.
+- A partir de `0.1.2`, la app declara `REQUEST_INSTALL_PACKAGES`, verifica tamaño, SHA-256, `applicationId`, `versionCode` y certificado e invoca el instalador nativo de Android (siempre con confirmación manual del usuario). Por ello no es elegible para Google Play Creator Program.
+- *Endurecimiento CI recomendado:* las acciones de terceros en `.github/workflows/build-release-apk.yml` usan actualmente etiquetas mutables (`@v4`, `@v2`). Se recomienda fijarlas a su SHA de commit verificado en GitHub.
 
 ---
 

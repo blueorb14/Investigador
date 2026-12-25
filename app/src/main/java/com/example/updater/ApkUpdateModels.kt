@@ -24,6 +24,22 @@ data class ApkCompatibilityReport(
 ) {
     val isCompatible: Boolean
         get() = status == CompatibilityStatus.COMPATIBLE
+
+    val userFriendlyMessage: String
+        get() = when (status) {
+            CompatibilityStatus.COMPATIBLE ->
+                "La actualización es compatible y conservará tus investigaciones guardadas."
+            CompatibilityStatus.INCOMPATIBLE_PACKAGE ->
+                "El archivo descargado no corresponde a esta aplicación y fue rechazado por seguridad."
+            CompatibilityStatus.INCOMPATIBLE_VERSION_CODE ->
+                "El archivo descargado no es más reciente que la versión instalada."
+            CompatibilityStatus.INCOMPATIBLE_SIGNATURE ->
+                "La firma de la actualización no coincide con la versión instalada. No se instaló para proteger tus datos."
+            CompatibilityStatus.CORRUPT_ARCHIVE ->
+                "El archivo descargado está incompleto o dañado. Intenta descargarlo de nuevo."
+            CompatibilityStatus.UNKNOWN ->
+                "No se pudo comprobar la compatibilidad del archivo descargado."
+        }
 }
 
 sealed class Sha256VerificationResult {

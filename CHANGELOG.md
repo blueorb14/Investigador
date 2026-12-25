@@ -2,6 +2,25 @@
 
 Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año`
 
+## [0.3.0.0.0.2026] — Versión pública `0.3` (versionCode `12`)
+
+### Seguridad (Roadmap `0.3` — Endurecimiento integral)
+- **Protección SSRF y redirecciones (`NetworkSecurityGuard`, `UrlValidator`, `UrlExtractor`, `ImageAssetManager`):** bloqueo de loopback, redes privadas RFC 1918, CGNAT, link-local/metadatos cloud (`169.254.169.254`), IPv6 ULA, multicast, IPv4 mapeadas en IPv6 (`::ffff:*`), hostnames numéricos/hex y credenciales embebidas, con `SafeDns` y `SafeRedirectInterceptor`.
+- **Transporte Android (`network_security_config.xml`):** HTTPS obligatorio a nivel de sistema operativo para `github.com`, `api.github.com` y `githubusercontent.com`.
+- **Importación y archivos locales (`TextImportManager`, `RhubFormatManager`, `ImageAssetManager`):** lectura incremental acotada (`≤ 5 MB`) contra agotamiento de memoria, anulación obligatoria de `localPath` externos en archivos `.rhub` y confinamiento canónico de imágenes locales.
+- **Intents externos (`ShareHelper`):** `openExternalUrl()` restringido exclusivamente a esquemas `http` y `https`.
+- **CI/CD (`build-release-apk.yml`):** permisos mínimos por defecto (`contents: read`, escritura acotada al job), variable `GH_REPO` en lugar de interpolación en `run:` y respeto de `skip_existing_check`.
+- **Pruebas (`Security03Test`):** **80/80 pruebas JVM/Robolectric aprobadas** (0 fallos, 0 errores). Informe completo en [docs/SECURITY_AUDIT_0.3.md](docs/SECURITY_AUDIT_0.3.md).
+
+## [0.2.1.4.1.0.2026] — Versión pública `0.2.1.4.1` (versionCode `11`)
+
+### Mejorado (Rama correctiva `0.2.1.x` — Actualizador automático integrado y preparación pública)
+- **Actualizador público sin configuración manual (`GitHubUpdateClient`, `ApkUpdateDownloader`, `UpdatePreferences`):** eliminación de tokens/PATs en la interfaz de usuario; comprobación automática HTTPS cada 24 h contra GitHub Releases con aviso descartable en `Inicio`, limpieza silenciosa de tokens heredados, validación de tamaño exacto e integridad SHA-256 obligatoria y filtrado de `draft`/`prerelease`/tags inválidos por defecto.
+- **Interfaz simplificada (`HomeScreen`, `SettingsScreen`):** mensajes en español claros para usuarios finales (sin códigos HTTP, JSON, excepciones, rutas locales ni nombres de clase) y sección `Acerca de Research Hub`.
+- **Comparador de versiones (`VersionComparator`):** soporte consistente para versiones de 6 segmentos (`0.2.1.4.0.2026`) y 7 segmentos (`0.2.1.4.1.0.2026`).
+- **Documentación (`README.md`):** aviso prominente de estado **BETA** con guía para reportar errores en GitHub Issues.
+- **Pruebas (`Updater02141Test`, `UpdaterWorkflowTest`, `ApkUpdateDownloaderTest`):** **71/71 pruebas JVM/Robolectric aprobadas** (0 fallos, 0 errores).
+
 ## [0.2.1.4.0.2026] — Versión pública `0.2.1.4` (versionCode `10`)
 
 ### Mejorado (Rama correctiva `0.2.1.x` — Código, lenguajes y consolidación)

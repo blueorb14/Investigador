@@ -234,11 +234,19 @@ class TextImportManager(
     }
 
     private fun readTextSafely(inputStream: InputStream): String {
-        val bytes = inputStream.readBytes()
-        if (bytes.size > MAX_IMPORT_BYTES) {
-            throw IllegalArgumentException("El archivo supera el límite de tamaño permitido (5 MB).")
+        val buffer = ByteArray(8 * 1024)
+        val output = java.io.ByteArrayOutputStream()
+        var total = 0
+        while (true) {
+            val read = inputStream.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > MAX_IMPORT_BYTES) {
+                throw IllegalArgumentException("El archivo supera el límite de tamaño permitido (5 MB).")
+            }
+            output.write(buffer, 0, read)
         }
-        return String(bytes, Charsets.UTF_8)
+        return output.toString(Charsets.UTF_8.name())
     }
 
     companion object {
