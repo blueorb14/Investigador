@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Descarga, valida, almacena en disco local y limpia imágenes reales de una investigación.
  *
- * Seguridad y límites (Android 13 / Moto G52):
+ * Seguridad y límites (dispositivo Android físico):
  * - Solo admite URLs HTTP/HTTPS válidas y públicas (bloquea loopback, privadas, link-local y metadatos).
  * - Valida Content-Type permitido Y firma de bytes (magic bytes) para impedir HTML camuflado.
  * - Rechaza archivos SVG como formato raster no ejecutable (conserva metadatos/URL).

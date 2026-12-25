@@ -44,4 +44,4 @@ Revisión estática y pruebas de regresión sobre:
 4. **`usesCleartextTraffic="true"` en `<base-config>`:** se conserva exclusivamente para permitir extraer URLs `http://` introducidas manualmente por el usuario; los dominios de GitHub exigen HTTPS a nivel de SO.
 5. **Firma Debug y `REQUEST_INSTALL_PACKAGES`:** siguen vigentes para conservar compatibilidad de actualización en dispositivos de prueba y habilitar el instalador nativo fuera de Google Play.
 6. **`SecureTokenStore.kt`:** permanece únicamente para limpiar de forma silenciosa cualquier token heredado guardado antes de `0.2.1.4.1` durante el arranque.
-7. **Validación física pendiente:** pruebas en Moto G52 (Android 13) y prueba extremo a extremo del actualizador tras hacer público el repositorio.
+7. **Validación física pendiente:** pruebas en dispositivo Android físico y prueba extremo a extremo del actualizador tras hacer público el repositorio.

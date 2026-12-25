@@ -38,4 +38,4 @@ Reparar de extremo a extremo la extracción, validación, almacenamiento local, 
   - Servidor HTTP local real verificando magic bytes, HTML camuflado como `image/png`, límite de tamaño, SVG, HTTP 404, esquema `file://`, deduplicación y limpieza.
   - Snapshot real `regressions/nist_pqc.html`: 3/3 PNG FIPS (203, 204, 205) con dimensiones `width=200`, `height=258/259` leídas de `style=`.
   - Roundtrip `.rhub` con imagen real bajo `images/` sin fuga de ruta local del dispositivo.
-- **No verificado en dispositivo físico Moto G52** (sin emulador/ADB en este entorno).
+- **No verificado en dispositivo Android físico** (sin emulador/ADB en este entorno).

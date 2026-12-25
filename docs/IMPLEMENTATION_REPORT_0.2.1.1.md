@@ -80,7 +80,7 @@ Resultado en el snapshot real de MDN `<img>`:
 - **Implementado:** sí (`0.2.1.1`).
 - **Compilado:** sí (`BUILD SUCCESSFUL`).
 - **Probado automáticamente:** sí (`45/45`).
-- **Probado en dispositivo (Moto G52):** no (sin dispositivo ni emulador ADB en este entorno).
+- **Probado en dispositivo Android físico:** no (sin dispositivo ni emulador ADB en este entorno).
 - **Validado por el propietario:** pendiente.
 - **Pendiente dentro de `0.2.1.x`:** `0.2.1.2` (estructura: `<figure><table>`, `<details>`, Shadow DOM/JS), `0.2.1.3` (imágenes), `0.2.1.4` (tablas), `0.2.1.5` (consolidación y regresión).
 - **Confirmación de alcance:** **NO se inició `0.2.2` ni se alteró el roadmap original.**

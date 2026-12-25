@@ -1,94 +1,173 @@
 # Guía de CI/CD con GitHub Actions — Research Hub
 
-Flujo automatizado configurado en:
+Documentación técnica del flujo automatizado del repositorio público **`blueorb14/Investigador`**.
+
+---
+
+## 1. Propósito
+
+El pipeline de CI/CD definido en:
 - `.github/workflows/build-release-apk.yml`
 - `.github/scripts/extract_release_meta.py`
 
-Se activa automáticamente con cada **`push` a la rama `main`**, con etiquetas `v*` o manualmente mediante `workflow_dispatch`.
+automatiza la verificación mediante pruebas unitarias/Robolectric, la restauración de la firma permanente Debug, la compilación del APK, su validación técnica (`aapt2` y `apksigner`), la generación de metadatos/SHA-256 y la publicación en GitHub Releases (más archivo temporal como Artifact de Actions).
 
 ---
 
-## 1. Auditoría de firma actual (crítica para actualizar sin perder datos)
+## 2. Disparadores del workflow
 
-Los APKs generados en la serie `0.1`–`0.3` comparten el mismo certificado `debug.keystore`:
+El workflow se ejecuta en:
+- **`push` a la rama `main`**.
+- **`push` de etiquetas `v*`**.
+- **Ejecución manual (`workflow_dispatch`)** con el parámetro opcional `skip_existing_check` (por defecto `"true"` para evitar sobrescribir tags o Releases existentes).
+
+Se define control de concurrencia por referencia (`group: research-hub-release-${{ github.ref }}`, `cancel-in-progress: false`) para no interrumpir una publicación en curso.
+
+---
+
+## 3. Permisos y seguridad
+
+En `.github/workflows/build-release-apk.yml`:
+- **Nivel global del workflow:** `permissions: contents: read`.
+- **Job `test-build-release`:** `permissions: contents: write`.
+
+**Alcance real del permiso:** el workflow contiene **un único job** (`test-build-release`) que ejecuta las pruebas, la compilación, la validación del APK y la publicación de la Release. Por lo tanto, el permiso `contents: write` **se aplica al job completo**, no a un job ni a una fase independiente de publicación.
+
+*(Nota documental / propuesta separada: si en el futuro se desea aplicar mínimo privilegio estricto a nivel de job, sería necesario dividir el pipeline en dos jobs —uno de pruebas/compilación con `contents: read` y otro de publicación con `contents: write`—. Esta tarea documental no modifica el workflow.)*
+
+Otras salvaguardas presentes en el workflow:
+- Todas las acciones de terceros están fijadas a un SHA de commit de 40 caracteres (ver sección 10).
+- El paso de verificación de tag existente utiliza variables de entorno (`GH_TOKEN`, `GH_REPO`, `TARGET_TAG`) sin interpolar `github.repository` directamente en shell.
+- El archivo `debug.keystore` restaurado se elimina al final con `if: always()`.
+- No se suben keystores privados, `.env` ni tokens personales al repositorio (excluidos en `.gitignore`).
+
+---
+
+## 4. Secrets y firma
+
+Las compilaciones actuales (`0.1`–`0.3.0.0.1`) comparten el mismo certificado **Debug** para permitir actualizaciones encima sin perder datos de Room:
+
 - **Alias:** `androiddebugkey`
 - **DN del certificado:** `CN=Android Debug, O=Android, C=US`
 - **SHA-256:** `19:DE:4A:91:7D:35:89:99:72:83:0F:39:05:51:3B:12:44:20:0D:82:6D:CB:BD:77:45:B6:A7:1F:18:AD:17:A7`
-  *(formato compacto: `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`)*
+  *(compacto: `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`)*
 - **SHA-1:** `F4:5E:E1:76:F1:E8:84:5E:A1:D9:5C:34:A0:E0:A6:15:BB:CE:68:2B`
 - **Vigencia:** `23 Dec 2026` → `11 May 2054`
 
-> **Problema corregido del workflow anterior:** antes, GitHub Actions generaba un `debug.keystore` aleatorio nuevo con `keytool -genkeypair` en cada ejecución. Ese APK **no podía actualizar** las instalaciones existentes (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). El nuevo flujo **se detiene explícitamente** si falta el secret de firma permanente.
+Si el secret de firma falta, **el workflow se detiene explícitamente** y no genera una clave aleatoria (una clave distinta impediría actualizar instalaciones existentes y provocaría `INSTALL_FAILED_UPDATE_INCOMPATIBLE`).
 
----
+### Secrets de repositorio (GitHub → Settings → Secrets and variables → Actions)
 
-## 2. Configuración obligatoria de GitHub Secrets (propietario)
-
-Ve a **GitHub → `blueorb14/Investigador` → Settings → Secrets and variables → Actions → New repository secret**:
-
-| Secret | Obligatorio | Valor |
+| Secret | Obligatorio | Uso |
 | --- | --- | --- |
-| `ANDROID_DEBUG_KEYSTORE_BASE64` | **Sí** | Contenido Base64 en una sola línea de tu `debug.keystore` actual (en Linux/macOS: `base64 -w 0 debug.keystore`, en PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("debug.keystore"))`). |
-| `ANDROID_EXPECTED_CERT_SHA256` | Recomendado | `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7` (verifica automáticamente que el keystore restaurado coincide antes de publicar). |
+| `ANDROID_DEBUG_KEYSTORE_BASE64` | **Sí** | Contenido Base64 en una sola línea de `debug.keystore`. |
+| `ANDROID_EXPECTED_CERT_SHA256` | Recomendado | Huella esperada (`19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`); aborta la publicación si no coincide. |
 | `ANDROID_DEBUG_KEYSTORE_PASS` | Opcional | Contraseña del keystore (por defecto `android`). |
 | `ANDROID_DEBUG_KEY_ALIAS` | Opcional | Alias de la clave (por defecto `androiddebugkey`). |
 
-> **Seguridad:** nunca subas `debug.keystore`, `debug.keystore.base64`, `*.jks`, tokens ni `.env` al repositorio. Ya están excluidos en `.gitignore`.
+### Alternativa futura: firma Release
+`app/build.gradle.kts` declara también `signingConfigs.release`, que lee `KEYSTORE_PATH` (o `${rootDir}/my-upload-key.jks`), `STORE_PASSWORD` y `KEY_PASSWORD`. Pasar de Debug a una clave Release distinta impedirá actualizar encima de instalaciones Debug: habrá que exportar investigaciones a `.rhub`, desinstalar, instalar la nueva build e importar el respaldo.
 
-### Alternativa futura: clave Release permanente
-Si deseas pasar a compilaciones **Release** firmadas con tu propia clave permanente:
-1. Genera un `.jks` dedicado una sola vez fuera del repo (`keytool -genkeypair ... -alias upload`).
-2. Configura `KEYSTORE_PATH`, `STORE_PASSWORD` y `KEY_PASSWORD` en GitHub Secrets (ya referenciados en `signingConfigs.release` de `app/build.gradle.kts`).
-3. **Consecuencia obligatoria:** cambiar de certificado Debug a Release impide actualizar directamente encima de la app Debug. Deberás exportar tus investigaciones a `.rhub`, desinstalar la versión Debug, instalar la Release e importar el `.rhub`.
+### Permiso general en GitHub
+En **Settings → Actions → General → Workflow permissions**, el repositorio debe permitir escritura para que el job `test-build-release` pueda publicar Releases y etiquetas.
 
 ---
 
-## 3. Permisos requeridos del repositorio
+## 5. Flujo de ejecución
 
-En **Settings → Actions → General → Workflow permissions**:
-- Selecciona **Read and write permissions** (desde `0.3`, el workflow declara `permissions: contents: read` por defecto y eleva `contents: write` únicamente en el job de publicación).
-
----
-
-## 4. Qué hace automáticamente cada `push` a `main`
-
-1. Lee `applicationId`, `versionCode`, `versionName`, `FULL_VERSION`, `PUBLIC_VERSION`, `minSdk` y `targetSdk` directamente desde `app/build.gradle.kts` (sin valores fijos).
-2. Construye un identificador/tag **único** compatible con `VersionComparator`: `v<FULL_VERSION>-vc<versionCode>-<shortSha>`.
-3. Verifica que no exista ya una Release ni etiqueta remota con ese nombre (evita sobrescribir publicaciones anteriores).
-4. Ejecuta `:app:testDebugUnitTest` **antes** de compilar. Archiva los reportes XML aunque fallen las pruebas (`if: always()`). Si una prueba falla, **no compila ni publica**.
-5. Restaura `debug.keystore` desde `ANDROID_DEBUG_KEYSTORE_BASE64` y valida su huella SHA-256.
-6. Compila `:app:assembleDebug`.
-7. Comprueba el APK con `aapt2 dump badging` y `apksigner verify --verbose --print-certs`.
-8. Genera `build-metadata.json`, `<apk>.sha256` y `release-notes.md` con datos reales de la compilación, commit, fecha UTC y resumen de pruebas.
-9. Publica una **GitHub Release** con el APK, su `.sha256` y `build-metadata.json`.
-10. Archiva todo como **Artifact de Actions** durante 30 días y elimina el `debug.keystore` temporal del runner (`if: always()`).
+En orden exacto, el único job `test-build-release` (`ubuntu-latest`) ejecuta:
+1. Checkout completo del código (`fetch-depth: 0`).
+2. Configuración de JDK 21 (Temurin) y Gradle (`gradle/actions/setup-gradle`).
+3. Lectura dinámica de metadatos desde `app/build.gradle.kts` mediante `.github/scripts/extract_release_meta.py read-config` (construye tag único `v<FULL_VERSION>-vc<versionCode>-<shortSha>`).
+4. Comprobación de que el tag y la Release no existan todavía en remoto (salvo `workflow_dispatch` con `skip_existing_check=false`).
+5. Ejecución obligatoria de pruebas `:app:testDebugUnitTest`.
+6. Archivo de reportes XML de pruebas (`if: always()`, retención de 30 días).
+7. Restauración de `debug.keystore` desde `ANDROID_DEBUG_KEYSTORE_BASE64` y validación de su huella SHA-256.
+8. Compilación de `:app:assembleDebug`.
+9. Verificación del APK con `aapt2 dump badging` y `apksigner verify --verbose --print-certs`.
+10. Generación de `build-metadata.json`, `<apk>.sha256` y `release-notes.md` con `extract_release_meta.py generate-release`.
+11. Publicación de la GitHub Release, archivo de Artifacts (30 días) y borrado del `debug.keystore` temporal (`if: always()`).
 
 ---
 
-## 5. Cómo detecta la nueva versión el actualizador interno
+## 6. Pruebas
 
-- `GitHubUpdateClient` consulta `GET /repos/blueorb14/Investigador/releases?per_page=30` por HTTPS público **sin** enviar ni solicitar tokens personales (`Authorization`).
-- Filtra borradores (`draft`), tags inválidos y URLs que no pertenezcan a `https://github.com/blueorb14/Investigador/`.
-- **Canal BETA alineado:** `AppInfo.IS_BETA_CHANNEL` es `true`, y `ResearchViewModel` pasa `allowPrereleases = AppInfo.IS_BETA_CHANNEL` al cliente para descubrir las compilaciones BETA publicadas por CI con `prerelease: true`. El workflow publica con `prerelease: true` y `make_latest: false` (para no marcar una build Debug/BETA como Release estable). La interfaz etiqueta explícitamente estas actualizaciones como `(beta)`. El constructor de `GitHubUpdateClient` conserva `allowPrereleases = false` como valor por defecto para permitir pruebas estrictas de canal estable.
-- `VersionComparator` soporta tanto tags de 6 segmentos (`0.2.1.4.0.2026`) como de 7 segmentos (`0.2.1.4.1.0.2026`, `0.3.0.0.1.0.2026`).
-- Si dos compilaciones comparten la misma `FULL_VERSION`, desempata por `versionCode` (parseado de las notas) y después por `published_at`.
-- Muestra avisos claros en español sin exponer detalles técnicos internos.
-- A partir de `0.1.2`, la app declara `REQUEST_INSTALL_PACKAGES`, verifica tamaño, SHA-256, `applicationId`, `versionCode` y certificado e invoca el instalador nativo de Android (siempre con confirmación manual del usuario). Por ello no es elegible para Google Play Creator Program.
+- En CI se ejecuta `./gradlew :app:testDebugUnitTest --no-daemon --console=plain` **antes** de restaurar la firma o compilar el APK. Si cualquier prueba falla, el job aborta sin compilar ni publicar.
+- Los reportes XML (`app/build/test-results/testDebugUnitTest/`) se archivan durante 30 días incluso en caso de fallo (`if: always()`).
+- **Distinción de verificación:**
+  - *Pruebas locales (JVM/Robolectric):* se pueden verificar en el entorno de desarrollo mediante `./gradlew :app:testDebugUnitTest --console=plain` (Linux/macOS) o `gradlew.bat :app:testDebugUnitTest --console=plain` (Windows).
+  - *Pruebas en CI:* deben comprobarse en la pestaña **Actions** del repositorio público `https://github.com/blueorb14/Investigador/actions`.
+  - *Pruebas en dispositivo Android físico:* no se ejecutan en CI ni en JVM/Robolectric.
 
-### Acciones de terceros fijadas por SHA de commit
-Todas las referencias `uses:` en `.github/workflows/build-release-apk.yml` están fijadas a su SHA de commit de 40 caracteres (verificado con `git ls-remote`):
+---
 
-| Acción | Versión de referencia | SHA fijado |
+## 7. Compilación y validación del APK
+
+- El workflow compila exclusivamente la variante Debug (`./gradlew :app:assembleDebug --no-daemon --console=plain`).
+- Copia el resultado a `release-out/<APK_NAME>`.
+- Valida mediante `aapt2 dump badging` que `applicationId`, `versionCode` y `versionName` coincidan exactamente con los leídos de `app/build.gradle.kts`.
+- Valida la firma con `apksigner verify --verbose --print-certs` y extrae `cert_sha256` y `cert_dn`.
+- Genera con `extract_release_meta.py generate-release`:
+  - `build-metadata.json`
+  - `<apk>.sha256`
+  - notas dinámicas (`notes_file`) basadas en los metadatos y resultados reales de pruebas.
+
+---
+
+## 8. Publicación de Releases
+
+El repositorio **`blueorb14/Investigador` es público**: las Releases y sus adjuntos se pueden consultar y descargar directamente desde `https://github.com/blueorb14/Investigador/releases` sin necesidad de autenticación.
+
+Parámetros configurados en `softprops/action-gh-release`:
+- `tag_name`: tag único `v<FULL_VERSION>-vc<versionCode>-<shortSha>`.
+- `target_commitish`: `${{ github.sha }}`.
+- `name`: `"Research Hub <full_version> (vc<versionCode> · Debug)"`.
+- `prerelease: true` (coherente con el estado **BETA** actual).
+- `make_latest: false` (no marca una compilación Debug/BETA como Release estable).
+- `fail_on_unmatched_files: true`.
+- Adjuntos publicados: APK, `.sha256` y `build-metadata.json`.
+- Además se guarda un Artifact de GitHub Actions (APK, `.sha256`, `build-metadata.json` y notas) durante 30 días.
+
+### Estado verificable del repositorio remoto
+- Mediante `git ls-remote` sobre el repositorio público se confirma que `main` apunta a `4f92e9d99fba3d9168ccc6c0aa4e2a5a93016385` y existen etiquetas históricas publicadas desde `v0.1` hasta `v0.3.0.0.1.0.2026-vc13-4f92e9d` (incluyendo `v0.1.1.2`, `v0.1.2`, `v0.2.1`, `v0.2.1.1`, `v0.2.1.4`, `v0.3` y `v0.3.0.0.1`).
+- **Pendiente de verificación en este entorno:** no hay acceso a la API autenticada de Actions ni a `gh` CLI desde aquí para inspeccionar el log/estado exacto de cada ejecución remota ni confirmar en vivo una ejecución posterior al fijado de SHAs y al cambio `make_latest: false`. Verifica los estados en [Actions](https://github.com/blueorb14/Investigador/actions) y [Releases](https://github.com/blueorb14/Investigador/releases).
+
+---
+
+## 9. Canal BETA y comportamiento del actualizador
+
+- `GitHubUpdateClient` consulta `GET /repos/blueorb14/Investigador/releases?per_page=30` por HTTPS público sin cabeceras `Authorization`.
+- Descarta siempre borradores (`draft`), tags inválidos y URLs que no pertenezcan a `https://github.com/blueorb14/Investigador/`.
+- `AppInfo.IS_BETA_CHANNEL` vale `true`; `ResearchViewModel` pasa `allowPrereleases = AppInfo.IS_BETA_CHANNEL` al cliente para detectar las builds publicadas con `prerelease: true`.
+- La interfaz (`HomeScreen`, `SettingsScreen` y mensaje manual en `ResearchViewModel`) añade explícitamente la etiqueta **`(beta)`** cuando `release.isPrerelease == true`.
+- El constructor de `GitHubUpdateClient` mantiene `allowPrereleases = false` como valor por defecto para permitir pruebas estrictas de canal estable.
+- `VersionComparator` admite tags de 6 y 7 segmentos; si dos compilaciones comparten `FULL_VERSION`, desempata por `versionCode` y después por `published_at`.
+- La app declara `REQUEST_INSTALL_PACKAGES` desde `0.1.2` para lanzar el instalador nativo (tras verificar tamaño, SHA-256, `applicationId`, `versionCode` y certificado, y siempre con confirmación del usuario). Por este permiso no es elegible para Google Play Creator Program.
+
+---
+
+## 10. Acciones fijadas por SHA
+
+Todas las referencias `uses:` de `.github/workflows/build-release-apk.yml` coinciden con sus SHAs de commit de 40 caracteres verificados contra `git ls-remote`:
+
+| Línea(s) en workflow | Acción | Versión de referencia | SHA fijado |
+| --- | --- | --- | --- |
+| L30 | `actions/checkout` | `v4.4.0` | `11d5960a326750d5838078e36cf38b85af677262` |
+| L35 | `actions/setup-java` | `v4.9.1` | `cf277c60eb25467037889841efdb72551f06f6c3` |
+| L41 | `gradle/actions/setup-gradle` | `v4.4.4` | `748248ddd2a24f49513d8f472f81c3a07d4d50e1` |
+| L69, L171 | `actions/upload-artifact` | `v4.6.2` | `ea165f8d65b6e75b540449e92b4886f43607fa02` |
+| L156 | `softprops/action-gh-release` | `v2.6.2` | `3bb12739c298aeb8a4eeaf626c5b8d85266b0e65` |
+
+---
+
+## 11. Diagnóstico de errores
+
+| Síntoma / error en Actions | Causa probable | Acción recomendada |
 | --- | --- | --- |
-| `actions/checkout` | `v4.4.0` | `11d5960a326750d5838078e36cf38b85af677262` |
-| `actions/setup-java` | `v4.9.1` | `cf277c60eb25467037889841efdb72551f06f6c3` |
-| `gradle/actions/setup-gradle` | `v4.4.4` | `748248ddd2a24f49513d8f472f81c3a07d4d50e1` |
-| `actions/upload-artifact` | `v4.6.2` | `ea165f8d65b6e75b540449e92b4886f43607fa02` |
-| `softprops/action-gh-release` | `v2.6.2` | `3bb12739c298aeb8a4eeaf626c5b8d85266b0e65` |
-
----
-
-## 6. Limitaciones actuales
-
-- Este entorno aislado no dispone de `.git`, CLI `gh` ni credenciales del repositorio remoto; por lo tanto, **la verificación real en GitHub Actions queda pendiente** hasta que el propietario suba los cambios a `main` y confirme los secrets configurados.
-- En repositorios privados, la app móvil de GitHub puede fallar al redirigir la descarga de Assets; usa un navegador autenticado en GitHub para descargar el APK y su `.sha256`.
+| `Falta el secret ANDROID_DEBUG_KEYSTORE_BASE64` | El secret no está configurado o quedó vacío. | Añadir `ANDROID_DEBUG_KEYSTORE_BASE64` en *Settings → Secrets and variables → Actions*. |
+| `No se pudo leer la huella SHA-256 de debug.keystore` | Base64 truncado/corrupto o alias/contraseña incorrectos. | Regenerar el Base64 en una sola línea y comprobar `ANDROID_DEBUG_KEYSTORE_PASS` / `ANDROID_DEBUG_KEY_ALIAS`. |
+| `Incompatibilidad de firma` | La huella del keystore restaurado difiere de `ANDROID_EXPECTED_CERT_SHA256`. | Verificar que se cargó el keystore correcto; **no** omitir la verificación si se pretende actualizar instalaciones previas. |
+| `La release/etiqueta '...' ya existe` | Se relanzó el workflow sobre la misma `FULL_VERSION`, `versionCode` y commit. | Incrementar versión/`versionCode` cuando corresponda publicar una nueva build, o usar un nuevo commit. |
+| Fallo en `:app:testDebugUnitTest` | Una prueba JVM o Robolectric no pasó. | Descargar el Artifact `test-reports-<tag>` y corregir la regresión antes de volver a compilar. |
+| Error de permisos al crear Release/tag | Permiso de escritura deshabilitado en *Workflow permissions*. | Comprobar *Settings → Actions → General → Workflow permissions*. |
+| Error en `aapt2` / `apksigner` | Discrepancia de metadatos o firma ausente en el APK generado. | Revisar `app/build.gradle.kts` y la salida del paso de compilación en el log de Actions. |

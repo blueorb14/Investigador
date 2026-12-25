@@ -8,7 +8,7 @@
 - **Respaldo previo:** `backups/research_hub_0.2.1.4_pre_02141_backup.zip` (`122` entradas, `1,308,737` bytes, SHA-256 `be415102750af601d1f3c033c0f4e8956cc4ff433b926d8f7d546241b24cd58e`)
 
 ## A. Estado
-`IMPLEMENTADO Y VERIFICADO` en pruebas JVM/Robolectric y compilación local Debug. `VALIDACIÓN E2E EN REPO PÚBLICO Y MOTO G52 PENDIENTE` (el repositorio sigue siendo privado desde este entorno sin autenticación y no hay ADB/dispositivo físico disponible).
+`IMPLEMENTADO Y VERIFICADO` en pruebas JVM/Robolectric y compilación local Debug. `VALIDACIÓN E2E EN REPO PÚBLICO Y DISPOSITIVO ANDROID FÍSICO PENDIENTE` (el repositorio sigue siendo privado desde este entorno sin autenticación y no hay ADB/dispositivo físico disponible).
 
 ## B. Cambios principales
 - Eliminación total de configuración manual de tokens/PATs en la interfaz de usuario (`SettingsScreen.kt`, `ResearchViewModel.kt`). En el arranque, cualquier token heredado guardado previamente se elimina de forma silenciosa.

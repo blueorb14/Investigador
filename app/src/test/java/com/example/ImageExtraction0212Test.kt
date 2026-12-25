@@ -368,4 +368,378 @@ class ImageExtraction0212Test {
             tempImportDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `rhub export marks missing local image as FAILED instead of DOWNLOADED and keeps metadata consistent on import`() {
+        val tempImportDir = Files.createTempDirectory("rhub_missing_img_dst").toFile()
+        try {
+            val missingFile = File(tempImportDir, "does-not-exist.png")
+            val record = singleImageRecord(
+                ExtractedImage(
+                    id = "img_missing",
+                    alt = "Imagen ausente",
+                    url = "https://example.org/missing.png",
+                    mimeType = "image/png",
+                    byteSize = 1024L,
+                    localPath = missingFile.absolutePath,
+                    downloadStatus = ImageDownloadStatus.DOWNLOADED
+                )
+            )
+            val manager = RhubFormatManager()
+            val archiveBytes = manager.exportToBytes(record)
+
+            val sourcesJson = readSourcesJsonFromZip(archiveBytes)
+            assertFalse(sourcesJson.contains(missingFile.absolutePath))
+            assertTrue(sourcesJson.contains("\"FAILED\""))
+
+            val imported = manager.importFromStream(
+                inputStream = ByteArrayInputStream(archiveBytes),
+                sourceFileName = "missing.rhub",
+                targetImagesDir = tempImportDir
+            ).getOrThrow()
+            val diag = imported.sources.first().diagnostics!!
+            val img = diag.extractedImages.first()
+            assertEquals(ImageDownloadStatus.FAILED, img.downloadStatus)
+            assertNull(img.localPath)
+            assertNull(img.byteSize)
+            assertNotNull(img.errorReason)
+            assertEquals(0, diag.imagesDownloadedCount)
+            assertEquals(1, diag.imagesFailedCount)
+            assertEquals("https://example.org/missing.png", img.url)
+            assertEquals("Imagen ausente", img.alt)
+        } finally {
+            tempImportDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `rhub export enforces 12 MB total image budget marking overflow images as SKIPPED_LIMIT`() {
+        val tempSrcDir = Files.createTempDirectory("rhub_budget_src").toFile()
+        val tempImportDir = Files.createTempDirectory("rhub_budget_dst").toFile()
+        try {
+            val chunkSize = 2_600_000 // ~2.48 MiB each: fits 3 MB individual limit; 5th exceeds 12 MB total
+            val images = (1..5).map { idx ->
+                val payload = ByteArray(chunkSize)
+                validPngBytes.copyInto(payload)
+                // Make each file distinct in content and path
+                payload[payload.size - 1] = idx.toByte()
+                val f = File(tempSrcDir, "img_$idx.png").apply { writeBytes(payload) }
+                ExtractedImage(
+                    id = "img_$idx",
+                    alt = "Imagen $idx",
+                    url = "https://example.org/img_$idx.png",
+                    mimeType = "image/png",
+                    byteSize = f.length(),
+                    localPath = f.absolutePath,
+                    downloadStatus = ImageDownloadStatus.DOWNLOADED
+                )
+            }
+            val record = ResearchRecord(
+                id = "r-budget",
+                title = "Presupuesto 12 MB",
+                queryDescription = "Probar límite total de imágenes en RHUB",
+                expectedResults = "",
+                createdAt = 1_700_000_000_000L,
+                updatedAt = 1_700_000_000_000L,
+                status = ResearchStatus.COMPLETED,
+                progressPercent = 100,
+                sources = listOf(
+                    ResearchSource(
+                        id = "s1",
+                        researchId = "r-budget",
+                        originalUrl = "https://example.org/",
+                        title = "Presupuesto",
+                        consultedAt = 1_700_000_000_000L,
+                        httpStatusCode = 200,
+                        extractedContent = "",
+                        extractionStatus = SourceExtractionStatus.EXTRACTED,
+                        verificationStatus = VerificationStatus.EXTRACTED_ONLY,
+                        diagnostics = ExtractionDiagnostics(
+                            imagesWithAltCount = 5,
+                            imagesDownloadedCount = 5,
+                            extractedImages = images
+                        )
+                    )
+                )
+            )
+            val manager = RhubFormatManager()
+            val archiveBytes = manager.exportToBytes(record)
+
+            val imageZipEntries = mutableListOf<String>()
+            ZipInputStream(ByteArrayInputStream(archiveBytes)).use { zis ->
+                var e = zis.nextEntry
+                while (e != null) {
+                    if (e.name.startsWith("images/")) imageZipEntries.add(e.name)
+                    zis.closeEntry()
+                    e = zis.nextEntry
+                }
+            }
+            assertEquals(4, imageZipEntries.size)
+
+            val imported = manager.importFromStream(
+                inputStream = ByteArrayInputStream(archiveBytes),
+                sourceFileName = "budget.rhub",
+                targetImagesDir = tempImportDir
+            ).getOrThrow()
+            val diag = imported.sources.first().diagnostics!!
+            assertEquals(4, diag.imagesDownloadedCount)
+            assertEquals(0, diag.imagesFailedCount)
+            assertEquals(4, diag.extractedImages.count { it.downloadStatus == ImageDownloadStatus.DOWNLOADED && it.localPath != null })
+            val fifth = diag.extractedImages.last()
+            assertEquals(ImageDownloadStatus.SKIPPED_LIMIT, fifth.downloadStatus)
+            assertNull(fifth.localPath)
+            assertNotNull(fifth.errorReason)
+        } finally {
+            tempSrcDir.deleteRecursively()
+            tempImportDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `rhub export marks oversized individual image and invalid binary consistently`() {
+        val tempSrcDir = Files.createTempDirectory("rhub_invalid_src").toFile()
+        val tempImportDir = Files.createTempDirectory("rhub_invalid_dst").toFile()
+        try {
+            val oversized = ByteArray((ImageAssetManager.MAX_IMAGE_BYTES + 1024L).toInt())
+            validPngBytes.copyInto(oversized)
+            val oversizedFile = File(tempSrcDir, "huge.png").apply { writeBytes(oversized) }
+            val fakeFile = File(tempSrcDir, "fake.png").apply { writeText("<html>not an image</html>") }
+
+            val record = ResearchRecord(
+                id = "r-invalid-img",
+                title = "Imágenes inválidas",
+                queryDescription = "Probar límites y magic bytes al exportar",
+                expectedResults = "",
+                createdAt = 1_700_000_000_000L,
+                updatedAt = 1_700_000_000_000L,
+                status = ResearchStatus.COMPLETED,
+                progressPercent = 100,
+                sources = listOf(
+                    ResearchSource(
+                        id = "s1",
+                        researchId = "r-invalid-img",
+                        originalUrl = "https://example.org/",
+                        title = "Inválidas",
+                        consultedAt = 1_700_000_000_000L,
+                        httpStatusCode = 200,
+                        extractedContent = "",
+                        extractionStatus = SourceExtractionStatus.EXTRACTED,
+                        verificationStatus = VerificationStatus.EXTRACTED_ONLY,
+                        diagnostics = ExtractionDiagnostics(
+                            imagesWithAltCount = 2,
+                            imagesDownloadedCount = 2,
+                            extractedImages = listOf(
+                                ExtractedImage(
+                                    id = "img_huge",
+                                    alt = "Enorme",
+                                    url = "https://example.org/huge.png",
+                                    localPath = oversizedFile.absolutePath,
+                                    downloadStatus = ImageDownloadStatus.DOWNLOADED
+                                ),
+                                ExtractedImage(
+                                    id = "img_fake",
+                                    alt = "Falsa",
+                                    url = "https://example.org/fake.png",
+                                    localPath = fakeFile.absolutePath,
+                                    downloadStatus = ImageDownloadStatus.DOWNLOADED
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+            val manager = RhubFormatManager()
+            val archiveBytes = manager.exportToBytes(record)
+            val imported = manager.importFromStream(
+                inputStream = ByteArrayInputStream(archiveBytes),
+                sourceFileName = "invalid.rhub",
+                targetImagesDir = tempImportDir
+            ).getOrThrow()
+            val diag = imported.sources.first().diagnostics!!
+            assertEquals(0, diag.imagesDownloadedCount)
+            assertEquals(ImageDownloadStatus.SKIPPED_LIMIT, diag.extractedImages[0].downloadStatus)
+            assertNull(diag.extractedImages[0].localPath)
+            assertEquals(ImageDownloadStatus.UNSUPPORTED_FORMAT, diag.extractedImages[1].downloadStatus)
+            assertNull(diag.extractedImages[1].localPath)
+        } finally {
+            tempSrcDir.deleteRecursively()
+            tempImportDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `rhub export deduplicates shared local image file and restores both metadata entries as DOWNLOADED`() {
+        val tempSrcDir = Files.createTempDirectory("rhub_dedup_src").toFile()
+        val tempImportDir = Files.createTempDirectory("rhub_dedup_dst").toFile()
+        try {
+            val sharedPng = File(tempSrcDir, "shared.png").apply { writeBytes(validPngBytes) }
+            val record = ResearchRecord(
+                id = "r-dedup",
+                title = "Imagen compartida",
+                queryDescription = "Deduplicación",
+                expectedResults = "",
+                createdAt = 1_700_000_000_000L,
+                updatedAt = 1_700_000_000_000L,
+                status = ResearchStatus.COMPLETED,
+                progressPercent = 100,
+                sources = listOf(
+                    ResearchSource(
+                        id = "s1",
+                        researchId = "r-dedup",
+                        originalUrl = "https://example.org/",
+                        title = "Dedup",
+                        consultedAt = 1_700_000_000_000L,
+                        httpStatusCode = 200,
+                        extractedContent = "",
+                        extractionStatus = SourceExtractionStatus.EXTRACTED,
+                        verificationStatus = VerificationStatus.EXTRACTED_ONLY,
+                        diagnostics = ExtractionDiagnostics(
+                            imagesWithAltCount = 2,
+                            imagesDownloadedCount = 2,
+                            extractedImages = listOf(
+                                ExtractedImage(
+                                    id = "img_a",
+                                    alt = "A",
+                                    url = "https://example.org/a.png",
+                                    localPath = sharedPng.absolutePath,
+                                    downloadStatus = ImageDownloadStatus.DOWNLOADED
+                                ),
+                                ExtractedImage(
+                                    id = "img_b",
+                                    alt = "B",
+                                    url = "https://example.org/a.png",
+                                    localPath = sharedPng.absolutePath,
+                                    downloadStatus = ImageDownloadStatus.DETECTED
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+            val manager = RhubFormatManager()
+            val archiveBytes = manager.exportToBytes(record)
+            var imageCountInZip = 0
+            ZipInputStream(ByteArrayInputStream(archiveBytes)).use { zis ->
+                var e = zis.nextEntry
+                while (e != null) {
+                    if (e.name.startsWith("images/")) imageCountInZip++
+                    zis.closeEntry()
+                    e = zis.nextEntry
+                }
+            }
+            assertEquals(1, imageCountInZip)
+
+            val imported = manager.importFromStream(
+                inputStream = ByteArrayInputStream(archiveBytes),
+                sourceFileName = "dedup.rhub",
+                targetImagesDir = tempImportDir
+            ).getOrThrow()
+            val diag = imported.sources.first().diagnostics!!
+            assertEquals(2, diag.imagesDownloadedCount)
+            assertTrue(diag.extractedImages.all {
+                it.downloadStatus == ImageDownloadStatus.DOWNLOADED && it.localPath != null && File(it.localPath).isFile
+            })
+        } finally {
+            tempSrcDir.deleteRecursively()
+            tempImportDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `rhub import normalizes legacy DOWNLOADED image with null localPath to DETECTED`() {
+        val tempImportDir = Files.createTempDirectory("rhub_legacy_dst").toFile()
+        try {
+            val legacyZipBytes = ByteArrayOutputStream().apply {
+                java.util.zip.ZipOutputStream(this).use { zip ->
+                    zip.putNextEntry(java.util.zip.ZipEntry("manifest.json"))
+                    zip.write(
+                        """{
+                          "format":"RHUB","formatVersion":"1.0",
+                          "appVersion":"0.2.1.2.0.2026","appPublicVersion":"0.2.1.2",
+                          "researchId":"r-legacy","title":"Legacy","queryDescription":"Test",
+                          "expectedResults":"","status":"COMPLETED","progressPercent":100,
+                          "createdAt":1700000000000,"updatedAt":1700000000000,"exportedAt":1700000000000,
+                          "summary":"","development":"","supplementaryMaterial":"","provisionalSynthesis":"",
+                          "sourceCount":1
+                        }""".toByteArray(Charsets.UTF_8)
+                    )
+                    zip.closeEntry()
+                    zip.putNextEntry(java.util.zip.ZipEntry("sources.json"))
+                    zip.write(
+                        """{
+                          "formatVersion":"1.0",
+                          "sources":[{
+                            "id":"s1","inputType":"URL","originalUrl":"https://example.org/",
+                            "extractionStatus":"EXTRACTED","verificationStatus":"EXTRACTED_ONLY",
+                            "diagnostics":{
+                              "imagesDownloadedCount":1,
+                              "extractedImages":[{
+                                "id":"img_1","alt":"Legacy","url":"https://example.org/legacy.png",
+                                "localPath":null,"downloadStatus":"DOWNLOADED"
+                              }]
+                            }
+                          }]
+                        }""".toByteArray(Charsets.UTF_8)
+                    )
+                    zip.closeEntry()
+                }
+            }.toByteArray()
+
+            val imported = RhubFormatManager().importFromStream(
+                inputStream = ByteArrayInputStream(legacyZipBytes),
+                sourceFileName = "legacy.rhub",
+                targetImagesDir = tempImportDir
+            ).getOrThrow()
+            val diag = imported.sources.first().diagnostics!!
+            assertEquals(0, diag.imagesDownloadedCount)
+            assertEquals(ImageDownloadStatus.DETECTED, diag.extractedImages.first().downloadStatus)
+            assertNull(diag.extractedImages.first().localPath)
+            assertNotNull(diag.extractedImages.first().errorReason)
+        } finally {
+            tempImportDir.deleteRecursively()
+        }
+    }
+
+    private fun singleImageRecord(image: ExtractedImage): ResearchRecord = ResearchRecord(
+        id = "r-single",
+        title = "Prueba única imagen",
+        queryDescription = "Consistencia RHUB",
+        expectedResults = "",
+        createdAt = 1_700_000_000_000L,
+        updatedAt = 1_700_000_000_000L,
+        status = ResearchStatus.COMPLETED,
+        progressPercent = 100,
+        sources = listOf(
+            ResearchSource(
+                id = "s1",
+                researchId = "r-single",
+                originalUrl = "https://example.org/",
+                title = "Fuente única",
+                consultedAt = 1_700_000_000_000L,
+                httpStatusCode = 200,
+                extractedContent = "",
+                extractionStatus = SourceExtractionStatus.EXTRACTED,
+                verificationStatus = VerificationStatus.EXTRACTED_ONLY,
+                diagnostics = ExtractionDiagnostics(
+                    imagesWithAltCount = 1,
+                    imagesDownloadedCount = if (image.downloadStatus == ImageDownloadStatus.DOWNLOADED) 1 else 0,
+                    extractedImages = listOf(image)
+                )
+            )
+        )
+    )
+
+    private fun readSourcesJsonFromZip(archiveBytes: ByteArray): String {
+        ZipInputStream(ByteArrayInputStream(archiveBytes)).use { zis ->
+            var e = zis.nextEntry
+            while (e != null) {
+                if (e.name == "sources.json") {
+                    return zis.readBytes().toString(Charsets.UTF_8)
+                }
+                zis.closeEntry()
+                e = zis.nextEntry
+            }
+        }
+        return ""
+    }
 }

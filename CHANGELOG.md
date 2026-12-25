@@ -113,7 +113,7 @@ Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año
 ### Decisiones y limitaciones honestas
 - **Cambio de elegibilidad Google Play Creator Program:** esta versión declara `android.permission.REQUEST_INSTALL_PACKAGES` e implementa descarga/instalación directa de APK para distribución privada en GitHub Releases (solicitado explícitamente tras el aviso de `0.1.1.2`). Por ello **no es elegible para Google Play Creator Program**.
 - **Firma Debug compatible:** firmada con el mismo `debug.keystore` original (`19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`), conservando `applicationId` y subiendo `versionCode` a `5`.
-- **Pendiente de verificación física:** no hay Moto G52, emulador ni conexión autenticada a GitHub Releases desde este entorno.
+- **Pendiente de verificación física:** no hay dispositivo Android físico, emulador ni conexión autenticada a GitHub Releases desde este entorno.
 
 ## [0.1.1.2.0.2026] — Versión pública `0.1.1.2` (versionCode `4`)
 
@@ -183,5 +183,5 @@ Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año
 
 ### Decisiones técnicas y cumplimiento
 - Se omitió `REQUEST_INSTALL_PACKAGES` y la instalación automática de APKs dentro de la app para cumplir con las políticas del Google Play Creator Program; el actualizador abre la página oficial de la release con `Intent.ACTION_VIEW`.
-- Se deshabilitaron dependencias pesadas no utilizadas de la plantilla (Firebase, Retrofit, logging-interceptor) para reducir tamaño de APK y consumo de recursos en Moto G52.
+- Se deshabilitaron dependencias pesadas no utilizadas de la plantilla (Firebase, Retrofit, logging-interceptor) para reducir tamaño de APK y consumo de recursos en dispositivos Android.
 - Se excluyó el archivo de preferencias del token cifrado (`research_hub_secure_token.xml`) en `backup_rules.xml` y `data_extraction_rules.xml`.

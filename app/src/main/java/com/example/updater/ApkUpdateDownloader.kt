@@ -367,7 +367,8 @@ class ApkUpdateDownloader(
         return try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return null
-                val content = response.body?.string().orEmpty()
+                val content = GitHubUpdateClient.readLimitedBodyText(response.body, MAX_SHA256_BYTES)
+                    ?: return null
                 parseSha256Content(content)
             }
         } catch (_: Exception) {
@@ -416,6 +417,7 @@ class ApkUpdateDownloader(
 
     companion object {
         const val MAX_APK_BYTES = 150L * 1024L * 1024L // 150 MB safety cap
+        const val MAX_SHA256_BYTES = 64L * 1024L // 64 KB safety cap for companion .sha256 files
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)

@@ -584,4 +584,61 @@ class Updater02141Test {
 
         assertTrue(result is UpdateCheckResult.UpToDate)
     }
+
+    // 19. Rechaza JSON de Releases excesivo (> 4 MB) sin desbordar memoria
+    @Test
+    fun `19 - rejects oversized releases json response without unbounded buffering`() = runTest {
+        val oversized = " ".repeat((GitHubUpdateClient.MAX_RELEASES_JSON_BYTES + 1024L).toInt())
+        val result = GitHubUpdateClient(
+            client = mockHttp(200, oversized)
+        ).checkForUpdates()
+        assertTrue(result is UpdateCheckResult.Error)
+        val err = result as UpdateCheckResult.Error
+        assertEquals(UpdateErrorKind.INVALID_RESPONSE, err.kind)
+        assertFriendlyMessage(err.message)
+    }
+
+    // 20. Rechaza archivo .sha256 excesivo (> 64 KB) y bloquea instalación sin hash confiable
+    @Test
+    fun `20 - rejects oversized sha256 companion file when no fallback hash exists`() = runTest {
+        val dir = tempFolder.newFolder("upd_big_sha")
+        val apkBytes = "SAMPLE_APK_PAYLOAD".toByteArray()
+        val bigSha = "a".repeat(64) + " " + "x".repeat((ApkUpdateDownloader.MAX_SHA256_BYTES + 2048L).toInt())
+        val http = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val url = chain.request().url.toString()
+                val body = if (url.endsWith(".sha256")) {
+                    bigSha.toResponseBody("text/plain".toMediaType())
+                } else {
+                    apkBytes.toResponseBody("application/octet-stream".toMediaType())
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body)
+                    .build()
+            })
+            .build()
+        val release = AvailableReleaseInfo(
+            tagName = "v0.3.1",
+            title = "Research Hub 0.3.1",
+            notes = "",
+            publishedAt = null,
+            htmlUrl = "https://github.com/blueorb14/Investigador/releases/tag/v0.3.1",
+            apkAssetName = "ResearchHub-v0.3.1-debug.apk",
+            apkSizeBytes = apkBytes.size.toLong(),
+            apkDownloadUrl = "https://github.com/blueorb14/Investigador/releases/download/v0.3.1/ResearchHub-v0.3.1-debug.apk",
+            isNewerThanCurrent = true,
+            apkSha256 = null,
+            sha256DownloadUrl = "https://github.com/blueorb14/Investigador/releases/download/v0.3.1/ResearchHub-v0.3.1-debug.apk.sha256"
+        )
+        val outcome = ApkUpdateDownloader(dir, client = http)
+            .downloadAndVerify(release, allowResume = false, onProgress = { _, _, _ -> }, onVerifying = {})
+        assertNull(outcome.apkFile)
+        assertTrue(outcome.sha256Result is Sha256VerificationResult.MissingReference)
+        assertFriendlyMessage(outcome.errorMessage!!)
+        assertEquals(0, dir.listFiles()?.size ?: 0)
+    }
 }

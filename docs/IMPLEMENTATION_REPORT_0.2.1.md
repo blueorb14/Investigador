@@ -100,7 +100,7 @@ Verificación posterior de la ejecución filtrada de `ExtractionAudit021Test` (`
 ## 7. Casos que siguen pendientes y evidencia necesaria
 
 - **`https://en.cppreference.com/w/cpp/language/while`:** devolvió `HTTP 403` desde este entorno de compilación. Solo está cubierto por el fixture sintético de `ExtractionUpgradeTest`. Para validarlo como regresión real se necesita una captura HTML guardada directamente desde el navegador del dispositivo.
-- **Verificación en Motorola Moto G52:** no hay dispositivo físico ni emulador ADB en este entorno para confirmar visualmente la actualización sobre `v0.1.2` y la interacción del desplegable `Ver auditoría por elemento`.
+- **Verificación en dispositivo Android físico:** no hay dispositivo físico ni emulador ADB en este entorno para confirmar visualmente la actualización sobre `v0.1.2` y la interacción del desplegable `Ver auditoría por elemento`.
 - **Publicación en GitHub:** el entorno no tiene `.git`, CLI `gh` ni credenciales configuradas.
 
 ---

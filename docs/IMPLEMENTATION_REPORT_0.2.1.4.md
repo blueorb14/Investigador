@@ -40,4 +40,4 @@ Refinar el reconocimiento de lenguajes y conservación de bloques de código (in
   - `regressions/nist_pqc.html`: **3/3** PNG FIPS reales con dimensiones `width=200`, `height=258/259` y marcadores inline `rhub-img:`.
   - `regressions/rwth_intro.html`: encabezados, párrafos y referencias internas preservados.
 - **Pendiente de captura real:** `https://en.cppreference.com/w/cpp/language/while` sigue respondiendo `HTTP 403` desde este contenedor; probado únicamente con fixtures MediaWiki realistas.
-- **Pendiente de validación física:** no hay dispositivo Moto G52 (Android 13), emulador ni ADB en este entorno; la instalación sobre `0.2.1.1`, decodificación real de bitmaps en Compose, scroll horizontal/paginación táctil y exportación/importación `.rhub` con SAF deben comprobarse en el teléfono.
+- **Pendiente de validación física:** no hay dispositivo Android físico, emulador ni ADB en este entorno; la instalación sobre `0.2.1.1`, decodificación real de bitmaps en Compose, scroll horizontal/paginación táctil y exportación/importación `.rhub` con SAF deben comprobarse en un dispositivo de prueba.

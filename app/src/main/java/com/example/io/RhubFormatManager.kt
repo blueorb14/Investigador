@@ -53,6 +53,7 @@ class RhubFormatManager(
         // Preparar imágenes locales verificadas para empaquetar bajo images/ sin filtrar rutas del dispositivo
         val imageBinaries = LinkedHashMap<String, ByteArray>()
         val pathToArchiveEntry = LinkedHashMap<String, String>()
+        var totalImageBytes = 0L
         val packagedSources = record.sources.mapIndexed { srcIdx, source ->
             val diag = source.diagnostics
             val updatedDiag = if (diag != null && diag.extractedImages.isNotEmpty()) {
@@ -60,41 +61,101 @@ class RhubFormatManager(
                     val localPath = img.localPath
                     if (!localPath.isNullOrBlank()) {
                         val file = File(localPath)
-                        if (file.isFile && file.length() in 1L..ImageAssetManager.MAX_IMAGE_BYTES) {
-                            val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
-                            val existingEntry = pathToArchiveEntry[canonical]
-                            if (existingEntry != null) {
-                                img.copy(localPath = "$RHUB_ZIP_PREFIX$existingEntry")
+                        if (!file.isFile) {
+                            img.copy(
+                                localPath = null,
+                                byteSize = null,
+                                downloadStatus = ImageDownloadStatus.FAILED,
+                                errorReason = "El archivo local de la imagen no existía al exportar el paquete RHUB."
+                            )
+                        } else {
+                            val fileLen = file.length()
+                            if (fileLen <= 0L) {
+                                img.copy(
+                                    localPath = null,
+                                    byteSize = null,
+                                    downloadStatus = ImageDownloadStatus.FAILED,
+                                    errorReason = "El archivo local de la imagen estaba vacío al exportar el paquete RHUB."
+                                )
+                            } else if (fileLen > ImageAssetManager.MAX_IMAGE_BYTES) {
+                                img.copy(
+                                    localPath = null,
+                                    byteSize = fileLen,
+                                    downloadStatus = ImageDownloadStatus.SKIPPED_LIMIT,
+                                    errorReason = "Imagen omitida del paquete RHUB por superar el límite individual (${ImageAssetManager.MAX_IMAGE_BYTES / (1024 * 1024)} MB)."
+                                )
                             } else {
-                                val bytes = runCatching { file.readBytes() }.getOrNull()
-                                val magic = bytes?.let { ImageAssetManager.detectImageMagic(it) }
-                                if (bytes != null && magic != null &&
-                                    imageBinaries.values.sumOf { it.size.toLong() } + bytes.size <= MAX_TOTAL_IMAGES_ARCHIVE_BYTES
-                                ) {
-                                    val safeId = ImageAssetManager.sanitizeSegment(img.id.ifBlank { "img_${imgIdx + 1}" })
-                                    val entryName = "images/s${srcIdx + 1}_$safeId.${magic.extension}"
-                                    imageBinaries[entryName] = bytes
-                                    pathToArchiveEntry[canonical] = entryName
+                                val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+                                val existingEntry = pathToArchiveEntry[canonical]
+                                if (existingEntry != null) {
+                                    val existingBytes = imageBinaries[existingEntry]
+                                    val existingMagic = existingBytes?.let { ImageAssetManager.detectImageMagic(it) }
                                     img.copy(
-                                        localPath = "$RHUB_ZIP_PREFIX$entryName",
-                                        mimeType = magic.mimeType,
-                                        byteSize = bytes.size.toLong(),
-                                        downloadStatus = ImageDownloadStatus.DOWNLOADED
+                                        localPath = "$RHUB_ZIP_PREFIX$existingEntry",
+                                        mimeType = existingMagic?.mimeType ?: img.mimeType,
+                                        byteSize = existingBytes?.size?.toLong() ?: img.byteSize,
+                                        downloadStatus = ImageDownloadStatus.DOWNLOADED,
+                                        errorReason = null
                                     )
                                 } else {
-                                    img.copy(localPath = null)
+                                    val bytes = runCatching { file.readBytes() }.getOrNull()
+                                    if (bytes == null) {
+                                        img.copy(
+                                            localPath = null,
+                                            byteSize = null,
+                                            downloadStatus = ImageDownloadStatus.FAILED,
+                                            errorReason = "No se pudo leer el archivo local de la imagen al exportar el paquete RHUB."
+                                        )
+                                    } else {
+                                        val magic = ImageAssetManager.detectImageMagic(bytes)
+                                        if (magic == null) {
+                                            img.copy(
+                                                localPath = null,
+                                                byteSize = null,
+                                                downloadStatus = ImageDownloadStatus.UNSUPPORTED_FORMAT,
+                                                errorReason = "El archivo local no tiene un formato de imagen compatible al exportar el paquete RHUB."
+                                            )
+                                        } else if (totalImageBytes + bytes.size > MAX_TOTAL_IMAGES_ARCHIVE_BYTES) {
+                                            img.copy(
+                                                localPath = null,
+                                                byteSize = bytes.size.toLong(),
+                                                downloadStatus = ImageDownloadStatus.SKIPPED_LIMIT,
+                                                errorReason = "Imagen omitida del paquete RHUB por alcanzar el límite total de imágenes (${MAX_TOTAL_IMAGES_ARCHIVE_BYTES / (1024 * 1024)} MB)."
+                                            )
+                                        } else {
+                                            val safeId = ImageAssetManager.sanitizeSegment(img.id.ifBlank { "img_${imgIdx + 1}" })
+                                            val entryName = "images/s${srcIdx + 1}_$safeId.${magic.extension}"
+                                            imageBinaries[entryName] = bytes
+                                            totalImageBytes += bytes.size
+                                            pathToArchiveEntry[canonical] = entryName
+                                            img.copy(
+                                                localPath = "$RHUB_ZIP_PREFIX$entryName",
+                                                mimeType = magic.mimeType,
+                                                byteSize = bytes.size.toLong(),
+                                                downloadStatus = ImageDownloadStatus.DOWNLOADED,
+                                                errorReason = null
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                        } else {
-                            img.copy(localPath = null)
                         }
+                    } else if (img.downloadStatus == ImageDownloadStatus.DOWNLOADED) {
+                        img.copy(
+                            localPath = null,
+                            downloadStatus = ImageDownloadStatus.DETECTED,
+                            errorReason = img.errorReason ?: "Metadatos sin archivo local disponible al exportar el paquete RHUB."
+                        )
                     } else {
                         img
                     }
                 }
                 diag.copy(
                     extractedImages = mappedImages,
-                    imagesDownloadedCount = mappedImages.count { it.downloadStatus == ImageDownloadStatus.DOWNLOADED }
+                    imagesDownloadedCount = mappedImages.count {
+                        it.downloadStatus == ImageDownloadStatus.DOWNLOADED && !it.localPath.isNullOrBlank()
+                    },
+                    imagesFailedCount = mappedImages.count { it.downloadStatus == ImageDownloadStatus.FAILED }
                 )
             } else {
                 diag
@@ -270,13 +331,22 @@ class RhubFormatManager(
                                     img.downloadStatus
                                 }
                             )
+                        } else if (img.downloadStatus == ImageDownloadStatus.DOWNLOADED) {
+                            // Compatibilidad con paquetes RHUB antiguos que conservaban DOWNLOADED sin binario
+                            img.copy(
+                                localPath = null,
+                                downloadStatus = ImageDownloadStatus.DETECTED,
+                                errorReason = img.errorReason ?: "El paquete RHUB no contenía el archivo binario de esta imagen."
+                            )
                         } else {
                             img
                         }
                     }
                     rawDiag.copy(
                         extractedImages = remappedImages,
-                        imagesDownloadedCount = remappedImages.count { it.downloadStatus == ImageDownloadStatus.DOWNLOADED },
+                        imagesDownloadedCount = remappedImages.count {
+                            it.downloadStatus == ImageDownloadStatus.DOWNLOADED && !it.localPath.isNullOrBlank()
+                        },
                         imagesFailedCount = remappedImages.count { it.downloadStatus == ImageDownloadStatus.FAILED }
                     )
                 } else {

@@ -57,3 +57,4 @@ El manifiesto reserva el arreglo `futureExtensions` para admitir sin romper comp
 4. Límite máximo de tamaño total descomprimido: `25 MB`.
 5. Límite máximo de imágenes empaquetadas por archivo: `12 MB` (y `3 MB` por imagen individual, validadas por *magic bytes*).
 6. No se ejecuta ni extrae código dinámico ni binarios ejecutables.
+7. Si una imagen no existe, está vacía, supera los límites (`3 MB` individual / `12 MB` total), falla al leerse o no supera la validación de *magic bytes*, se excluye del archivo y su estado se degrada de forma coherente (`FAILED`, `SKIPPED_LIMIT` o `UNSUPPORTED_FORMAT`, nunca `DOWNLOADED` con `localPath = null`). Al importar paquetes heredados con `localPath = null` y estado `DOWNLOADED`, el estado se normaliza a `DETECTED` y se recalculan los contadores.

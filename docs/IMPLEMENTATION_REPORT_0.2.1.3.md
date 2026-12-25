@@ -33,4 +33,4 @@ Reparar de extremo a extremo la extracción, persistencia estructurada y renderi
   - Snapshot real `regressions/mdn_img.html`: **2/2 tablas recuperadas** (incluyendo `Technical summary` dentro de `<figure class="table-container">`).
   - Tabla compleja con `rowspan`, `colspan`, `thead`/`tbody`/`tfoot`, `<caption>`, alineación, tabla anidada sin mezcla de filas, tabla sin cabecera y tabla de **12 columnas sin recorte**.
   - Validación de `layoutTableGrid()`, respaldo `parseMarkdownTable()`, roundtrip `.rhub` y retrocompatibilidad JSON.
-- **No verificado en dispositivo físico Moto G52** (sin emulador/ADB en este entorno).
+- **No verificado en dispositivo Android físico** (sin emulador/ADB en este entorno).

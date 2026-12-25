@@ -100,8 +100,8 @@ Total: **17 / 17 pruebas superadas (0 fallos, 0 errores, 0 omitidas)**.
 
 ## 8. Limitaciones verificadas y próximos pasos
 
-- **Sin descarga en vivo de `cppreference.com` desde el sandbox:** `curl` desde este entorno recibió **`HTTP 403` (`5318` bytes)** por protección anti-bot del sitio. Recomendación: probar la extracción real directamente desde el Motorola Moto G52 (Android 13) tras instalar `ResearchHub-v0.1.1-debug.apk`.
-- **Sin emulador Android ni Moto G52 físico conectados** en este entorno (verificación de interfaz mediante compilación y pruebas JVM/Robolectric).
+- **Sin descarga en vivo de `cppreference.com` desde el sandbox:** `curl` desde este entorno recibió **`HTTP 403` (`5318` bytes)** por protección anti-bot del sitio. Recomendación: probar la extracción real directamente desde un dispositivo Android físico tras instalar `ResearchHub-v0.1.1-debug.apk`.
+- **Sin emulador Android ni dispositivo físico conectados** en este entorno (verificación de interfaz mediante compilación y pruebas JVM/Robolectric).
 - **Sin credenciales GitHub ni `.git` configurado:** el APK y el código no fueron subidos ni publicados en Release desde aquí.
 - **No se implementaron** análisis de PDF, OCR de imágenes, interpretación visual de diagramas/fórmulas ni exportación PDF (reservados para iteraciones posteriores).
 - **Recomendación para v0.1.2:** validar en dispositivo real con `cppreference.com`, Wikipedia y 3–5 blogs técnicos; recolectar casos donde algún contenedor o tabla no estándar requiera nuevas reglas en `ContentContainerSelector` antes de abordar soporte de documentos PDF.

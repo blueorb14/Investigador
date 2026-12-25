@@ -119,8 +119,8 @@ A partir de los informes en `docs/`, `CHANGELOG.md`, los respaldos locales en `b
 - **Fijación de SHA en GitHub Actions:** etiquetas mutables `@v4`/`@v2` pendientes de fijación desde GitHub.
 - **Política `prerelease: true` en CI:** sigue pendiente decisión del propietario respecto al filtro estable del actualizador.
 - **`LICENSE`:** ausente por política (no se creó ninguna licencia).
-- **Validación física pendiente:** pruebas en Moto G52 (Android 13) y descarga E2E tras publicar el repositorio.
+- **Validación física pendiente:** pruebas en dispositivo Android físico y descarga E2E tras publicar el repositorio.
 
 ## 12. Limitaciones de la auditoría
 - Sin `.git`, sin CLI `gh`, sin acceso autenticado a GitHub (no se auditaron commits, ramas, tags, Releases ni artifacts remotos).
-- Sin dispositivo físico ni ADB (no se ejecutaron pruebas instrumentadas ni validación táctil/visual en Moto G52).
+- Sin dispositivo físico ni ADB (no se ejecutaron pruebas instrumentadas ni validación táctil/visual en un dispositivo Android físico).

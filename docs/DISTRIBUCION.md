@@ -1,59 +1,40 @@
 # Guía de distribución — Research Hub
 
-- **Repositorio objetivo:** `https://github.com/blueorb14/Investigador` *(visibilidad verificable en GitHub; no accesible sin autenticar desde este entorno)*
-- **Ruta directa a Releases:** `https://github.com/blueorb14/Investigador/releases`
+- **Repositorio público:** `https://github.com/blueorb14/Investigador`
+- **Releases públicas:** `https://github.com/blueorb14/Investigador/releases`
 - **Paquete (`applicationId`):** `com.aistudio.researchhub.bhxkrn`
-- **Versión pública / interna actual:** `0.3.0.0.1` / `0.3.0.0.1.0.2026`
-- **versionCode:** `13`
-- **Archivo generado localmente:** `dist/ResearchHub-v0.3.0.0.1-debug.apk` (copia verificada de `app/build/outputs/apk/debug/app-debug.apk`)
-- **Tamaño exacto:** `22494491` bytes (`21.45 MiB` aprox.)
-- **SHA-256:** `ac4114369b5f41a227a29a3c312ffbb7a318781c6b69f6455a284ce016fd9b8a`
-- **Firma:** Debug (`CN=Android Debug, O=Android, C=US`, esquema APK Signature Scheme v2, SHA-256 cert `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`) — **NO es una firma Release de distribución.** *(Idéntica a la de `v0.1`–`v0.3`: permite actualizar encima sin desinstalar y conservando datos de Room.)*
-- **Estado de publicación en GitHub:** **No publicado desde este entorno** (sin `.git`, sin CLI `gh` y sin credenciales/secrets configurados).
-- **APKs locales preservados (excluidos de Git vía `.gitignore`):** `.build-outputs/app-debug.apk` (`v0.1`, `vc1`), `dist/ResearchHub-v0.2.1.4.1-debug.apk` (`vc11`), `dist/ResearchHub-v0.3-debug.apk` (`vc12`) y `dist/ResearchHub-v0.3.0.0.1-debug.apk` (`vc13`).
+- **Versión actual de la aplicación:** `0.3.0.0.1` (`0.3.0.0.1.0.2026`, `versionCode = 13`)
+- **Estado:** **BETA** (compilaciones publicadas con `prerelease: true` y `make_latest: false`)
+- **Firma actual:** Debug (`CN=Android Debug, O=Android, C=US`, esquema APK Signature Scheme v2, SHA-256 `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`) — **no** es una firma Release de distribución. *(Idéntica entre `v0.1` y `v0.3.0.0.1` para permitir actualizaciones conservando los datos locales de Room.)*
+- **Artefactos excluidos de Git (`.gitignore`):** `dist/`, `.build-outputs/`, `backups/`, `release-out/`, `*.apk` y `*.aab`.
 
 ---
 
-## 1. Publicación automática con GitHub Actions (sin duplicar el APK en Git)
+## 1. Publicación automática con GitHub Actions
 
-El proyecto incluye `.github/workflows/build-release-apk.yml` y `.github/scripts/extract_release_meta.py`. Consulta la guía completa en [docs/CI_CD_GITHUB_ACTIONS.md](CI_CD_GITHUB_ACTIONS.md).
+El proyecto incluye `.github/workflows/build-release-apk.yml` y `.github/scripts/extract_release_meta.py`. Consulta el detalle completo de permisos, secrets, firma y SHAs en [docs/CI_CD_GITHUB_ACTIONS.md](CI_CD_GITHUB_ACTIONS.md).
 
-Una vez configurado el secret `ANDROID_DEBUG_KEYSTORE_BASE64` (y opcionalmente `ANDROID_EXPECTED_CERT_SHA256`):
-1. Cada `push` a `main` ejecuta automáticamente pruebas (`:app:testDebugUnitTest`), verifica la firma permanente, compila `:app:assembleDebug`, valida con `aapt2`/`apksigner`, genera `build-metadata.json` + `.sha256` + notas dinámicas y publica una GitHub Release con tag único (`v<FULL_VERSION>-vc<versionCode>-<shortSha>`).
-2. Si alguna prueba falla o falta el secret de firma, el flujo se detiene sin publicar nada.
-3. No sobrescribe Releases ni etiquetas previas y conserva los reportes y artefactos durante 30 días.
+Cuando se publica desde CI en GitHub Actions:
+1. Se ejecutan las pruebas unitarias/Robolectric (`:app:testDebugUnitTest`).
+2. Se restaura `debug.keystore` desde el secret `ANDROID_DEBUG_KEYSTORE_BASE64` y se verifica su huella SHA-256.
+3. Se compila `:app:assembleDebug` y se comprueba con `aapt2` y `apksigner`.
+4. Se publican el APK, su archivo `.sha256` y `build-metadata.json` como adjuntos de la GitHub Release con tag único (`v<FULL_VERSION>-vc<versionCode>-<shortSha>`), sin sobrescribir etiquetas ni Releases previas.
 
 ---
 
-## 2. Cómo localizar y descargar el APK desde Android
+## 2. Cómo descargar el APK desde Android
 
-### En la aplicación oficial de GitHub para Android
-1. Abre **GitHub** e inicia sesión con `blueorb14`.
-2. Entra al repositorio `blueorb14/Investigador`.
-3. En la página principal del repositorio, desplázate hasta la sección **Releases**.
-4. Toca la release más reciente publicada (p. ej., **`Research Hub 0.2.1.4.0.2026 (vc10 · Debug)`**).
-5. Despliega la sección **Assets**.
-6. Toca el archivo `.apk` correspondiente y su archivo `.sha256`.
+Al ser un repositorio **público**, las descargas no requieren iniciar sesión:
 
-### Limitación real verificada en repositorios privados
-- En **repositorios privados**, la app oficial de GitHub para Android suele fallar al descargar adjuntos (`404 Not Found` o `Access Denied`) porque la descarga redirige a `release-assets.githubusercontent.com` y el webview/intent móvil puede perder las cookies o cabeceras de autorización.
-- Los **GitHub Actions Artifacts** tampoco ofrecen descarga cómoda directa desde la pestaña *Actions* de la app móvil.
-
-### Alternativas compatibles con GitHub (sin mantener dos copias manuales del APK)
-1. **Navegador móvil autenticado (recomendado en repositorios privados):** abre `https://github.com/blueorb14/Investigador/releases` en Chrome, inicia sesión con `blueorb14` y descarga el APK desde **Assets**. En un repositorio público, el enlace funciona directamente sin autenticación.
-2. **Actualizador automático integrado (desde `0.2.1.4.1`):** consulta pública HTTPS a GitHub Releases sin solicitar ni incrustar tokens ni configuración manual, comprobación cada 24 h, verificación de tamaño y SHA-256 e invocación del instalador nativo (`REQUEST_INSTALL_PACKAGES`, siempre con confirmación manual del usuario). *Nota:* requiere que el repositorio sea público y no es elegible para Google Play Creator Program.
-3. **Descarga vía API con PAT (para automatización):** consulta el `ASSET_ID` del archivo en la release y descárgalo con:
-   ```bash
-   curl -L \
-     -H "Authorization: Bearer <TU_TOKEN>" \
-     -H "Accept: application/octet-stream" \
-     "https://api.github.com/repos/blueorb14/Investigador/releases/assets/<ASSET_ID>" \
-     -o ResearchHub-debug.apk
-   ```
+1. **Navegador web:** abre `https://github.com/blueorb14/Investigador/releases`, localiza la Release BETA más reciente (p. ej., `Research Hub 0.3.0.0.1.0.2026 (vc13 · Debug)`), despliega **Assets** y descarga el `.apk` y su archivo `.sha256`.
+2. **Aplicación de GitHub:** abre el repositorio `blueorb14/Investigador` → **Releases** → **Assets** y descarga el APK y el `.sha256`.
+3. **Actualizador integrado (canal BETA):** Research Hub consulta las Releases públicas por HTTPS sin tokens personales, detecta compilaciones `prerelease: true` etiquetadas como `(beta)`, comprueba tamaño, SHA-256, `applicationId`, `versionCode` y certificado, e invoca el instalador nativo (`REQUEST_INSTALL_PACKAGES`, siempre con confirmación manual del usuario). Por este permiso no es elegible para Google Play Creator Program.
 
 ---
 
 ## 3. Nota de seguridad y actualización
 
-- No subas `debug.keystore`, `debug.keystore.base64`, `*.jks`, `.env`, tokens ni archivos dentro de `dist/`, `.build-outputs/`, `backups/` o `build/` al repositorio (excluidos en `.gitignore`).
+- Verifica la integridad SHA-256 antes de instalar un APK descargado manualmente.
+- No subas `debug.keystore`, `debug.keystore.base64`, `*.jks`, `.env`, tokens ni archivos dentro de `dist/`, `.build-outputs/`, `backups/` o `build/` al repositorio.
 - Para futuras actualizaciones sobre una instalación existente, conserva el mismo `applicationId` (`com.aistudio.researchhub.bhxkrn`), la misma clave de firma y un `versionCode` superior.
+- **Estado de publicación desde este entorno:** la etapa documental `0.3.0.0.2` no compila, no publica ningún APK ni crea ninguna Release.

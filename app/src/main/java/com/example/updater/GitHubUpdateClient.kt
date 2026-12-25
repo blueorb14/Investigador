@@ -141,8 +141,8 @@ class GitHubUpdateClient(
             client.newCall(request).execute().use { response ->
                 when (response.code) {
                     200 -> {
-                        val bodyStr = response.body?.string().orEmpty()
-                        if (bodyStr.isBlank()) {
+                        val bodyStr = readLimitedBodyText(response.body, MAX_RELEASES_JSON_BYTES)
+                        if (bodyStr.isNullOrBlank()) {
                             return@withContext UpdateCheckResult.Error(
                                 message = "No se pudo leer la información de actualizaciones. Inténtalo más tarde.",
                                 kind = UpdateErrorKind.INVALID_RESPONSE
@@ -326,6 +326,31 @@ class GitHubUpdateClient(
     }
 
     companion object {
+        const val MAX_RELEASES_JSON_BYTES = 4L * 1024L * 1024L // 4 MB safety cap for releases JSON
+
+        /**
+         * Lee un cuerpo HTTP en streaming con límite estricto de bytes para evitar consumo
+         * excesivo de memoria. Devuelve `null` si la respuesta supera `maxBytes`.
+         */
+        internal fun readLimitedBodyText(body: okhttp3.ResponseBody?, maxBytes: Long): String? {
+            if (body == null) return ""
+            val contentLength = body.contentLength()
+            if (contentLength > maxBytes) return null
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            var total = 0L
+            body.byteStream().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    total += read
+                    if (total > maxBytes) return null
+                    out.write(buffer, 0, read)
+                }
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)

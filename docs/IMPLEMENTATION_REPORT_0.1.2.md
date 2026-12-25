@@ -33,6 +33,6 @@
    - **Firma (`apksigner verify --print-certs`):** V2 Signer `CN=Android Debug, O=Android, C=US`, SHA-256 **`19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`** (idéntica a `v0.1` y `v0.1.1.2`).
 6. **Limitaciones y avisos pendientes:**
    - **Google Play Creator Program:** declarar `REQUEST_INSTALL_PACKAGES` e implementar descarga/instalación de APKs hace que esta compilación **no sea elegible para Google Play Creator Program**; su propósito es distribución privada en GitHub Releases.
-   - **Pruebas en dispositivo real:** no se ejecutó instalación ni actualización física en el Motorola Moto G52 (no hay dispositivo/emulador disponible en este entorno).
+   - **Pruebas en dispositivo real:** no se ejecutó instalación ni actualización física en un dispositivo Android físico (no hay dispositivo/emulador disponible en este entorno).
    - **GitHub Releases:** no se realizó `push`, `tag` ni publicación desde este entorno (sin `.git`, `gh` ni credenciales).
    - **Siguiente etapa del roadmap (`0.1.3`):** importación y extracción de PDF (evaluar dependencias y memoria antes de añadir librerías).
