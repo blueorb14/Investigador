@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.CodeLanguageDetector
 import com.example.io.DocumentFormatter
 import com.example.model.AuditDecision
 import com.example.model.ExtractionDiagnostics
@@ -927,14 +928,16 @@ private fun DevelopmentSectionCard(body: String) {
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            if (block.language.isNotBlank()) {
-                                Text(
-                                    text = block.language.uppercase(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                            }
+                            Text(
+                                text = CodeLanguageDetector.displayLabel(block.language).uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (block.language.isNotBlank()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = block.code,
                                 fontFamily = JetBrainsMonoFamily,

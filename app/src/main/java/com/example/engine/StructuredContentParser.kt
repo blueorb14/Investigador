@@ -307,25 +307,31 @@ object StructuredContentParser {
             )
         }
 
-        fun appendCodeBlock(codeText: String, language: String, sourceEl: Element? = null) {
+        fun appendCodeBlock(
+            codeText: String,
+            detected: DetectedCodeLanguage,
+            sourceEl: Element? = null
+        ) {
             val cleaned = codeText
                 .replace("\r\n", "\n")
                 .replace("\r", "\n")
                 .replace('\u00A0', ' ')
                 .trimEnd()
             if (cleaned.isBlank()) return
-            output.append("\n```").append(language).append('\n')
+            val fenceLang = detected.language
+            output.append("\n```").append(fenceLang).append('\n')
             output.append(cleaned).append('\n')
             output.append("```\n\n")
             codeBlocksCount++
             registerContent()
+            val langLabel = CodeLanguageDetector.displayLabel(fenceLang)
             recordAudit(
                 ElementAuditEntry(
                     elementType = "code",
                     sectionPath = currentSection,
                     domSelector = sourceEl?.let(::describeElement),
                     decision = AuditDecision.KEPT,
-                    reason = "Bloque de código conservado con indentación y saltos de línea.",
+                    reason = "Bloque de código conservado con indentación y saltos de línea (lenguaje: $langLabel, origen: ${detected.source}).",
                     ruleId = "structure.code_block",
                     integrityStatus = "OK",
                     preview = cleaned.lineSequence().firstOrNull()?.take(80)
@@ -351,8 +357,9 @@ object StructuredContentParser {
                 entries.add(if (suffix.isNotBlank()) "$text   // $suffix" else text)
             }
             if (entries.isNotEmpty()) {
-                val lang = detectCodeLanguage(table, entries.joinToString("\n"))
-                appendCodeBlock(entries.joinToString("\n"), lang, table)
+                val joined = entries.joinToString("\n")
+                val detected = CodeLanguageDetector.detect(table, joined)
+                appendCodeBlock(joined, detected, table)
                 collectLinks(table, "links.syntax_table")
                 tablesCount++
             } else {
@@ -434,8 +441,12 @@ object StructuredContentParser {
                 val nestedLists = child.children().filter {
                     it.tagName().equals("ul", true) || it.tagName().equals("ol", true)
                 }
+                val hasBlockCode = child.selectFirst("pre, .code-example, .mw-geshi, .mw-highlight, .sourceCode, .highlight, .t-example-code") != null
                 val ownClone = child.clone()
                 ownClone.select("ul, ol").remove()
+                if (hasBlockCode) {
+                    ownClone.select("pre, .code-example, .mw-geshi, .mw-highlight, .sourceCode, .highlight, .t-example-code, .example-header").remove()
+                }
                 val text = formatInlineText(ownClone).trim()
                 if (text.isNotBlank()) {
                     val marker = if (ordered) "${index++}." else "-"
@@ -445,6 +456,27 @@ object StructuredContentParser {
                 }
                 collectLinks(child, "links.list_item")
                 child.select("> img, > a > img").forEach { collectImage(it) }
+                if (hasBlockCode) {
+                    // Preservar bloques de código anidados dentro de <li> sin aplanarlos como texto normal
+                    for (sub in child.children()) {
+                        val subTag = sub.tagName().lowercase()
+                        if (subTag == "ul" || subTag == "ol") continue
+                        if (subTag == "pre" || isCodeContainer(sub) || sub.hasClass("code-example")) {
+                            val codeEl = if (sub.hasClass("code-example")) sub.selectFirst("pre") ?: sub else sub
+                            val codeText = extractCodePreservingNewlines(codeEl)
+                            if (codeText.isNotBlank()) {
+                                appendCodeBlock(codeText, CodeLanguageDetector.detect(codeEl, codeText), codeEl)
+                            }
+                        } else if (sub.selectFirst("pre, .code-example, .mw-geshi, .mw-highlight, .sourceCode, .highlight, .t-example-code") != null) {
+                            sub.select("pre").forEach { preEl ->
+                                val codeText = extractCodePreservingNewlines(preEl)
+                                if (codeText.isNotBlank()) {
+                                    appendCodeBlock(codeText, CodeLanguageDetector.detect(preEl, codeText), preEl)
+                                }
+                            }
+                        }
+                    }
+                }
                 nestedLists.forEach { walkList(it, depth + 1) }
             }
             if (depth == 0) output.append('\n')
@@ -475,11 +507,16 @@ object StructuredContentParser {
                 return
             }
 
+            // Omitir cabecera visual de lenguaje en contenedores `.code-example` (ya leída por CodeLanguageDetector)
+            if (node.hasClass("example-header") && node.parent()?.hasClass("code-example") == true) {
+                return
+            }
+
             if (isCodeContainer(node)) {
                 val codeText = extractCodePreservingNewlines(node)
                 if (codeText.isNotBlank()) {
-                    val lang = detectCodeLanguage(node, codeText)
-                    appendCodeBlock(codeText, lang, node)
+                    val detected = CodeLanguageDetector.detect(node, codeText)
+                    appendCodeBlock(codeText, detected, node)
                 }
                 return
             }
@@ -503,13 +540,13 @@ object StructuredContentParser {
                 val codeNode = node.selectFirst(".mw-geshi, .mw-highlight, pre")
                 if (codeNode != null) {
                     val codeText = extractCodePreservingNewlines(codeNode)
-                    appendCodeBlock(codeText, detectCodeLanguage(codeNode, codeText), codeNode)
+                    appendCodeBlock(codeText, CodeLanguageDetector.detect(codeNode, codeText), codeNode)
                 }
                 val outLabel = node.selectFirst(".t-example-code + p, p:contains(Output)")
                 val outPre = node.selectFirst("pre.text, .mw-geshi.text, .t-example-output")
                 if (outPre != null && outPre !== codeNode) {
                     output.append("**Salida:**\n")
-                    appendCodeBlock(extractCodePreservingNewlines(outPre), "text", outPre)
+                    appendCodeBlock(extractCodePreservingNewlines(outPre), DetectedCodeLanguage("", "class:token"), outPre)
                 } else if (outLabel != null && outLabel !== desc) {
                     val oText = formatInlineText(outLabel).trim()
                     if (oText.isNotBlank()) {
@@ -578,8 +615,8 @@ object StructuredContentParser {
                 }
                 "pre" -> {
                     val codeText = extractCodePreservingNewlines(node)
-                    val lang = detectCodeLanguage(node, codeText)
-                    appendCodeBlock(codeText, lang, node)
+                    val detected = CodeLanguageDetector.detect(node, codeText)
+                    appendCodeBlock(codeText, detected, node)
                 }
                 "table" -> {
                     val innerSyntax = node.selectFirst("table.t-sdsc-begin, table.t-dcl-begin")
@@ -612,12 +649,44 @@ object StructuredContentParser {
                                 }
                             }
                             "dd" -> {
-                                val dd = formatInlineText(child).trim()
-                                if (dd.isNotBlank()) {
-                                    collectLinks(child, "links.definition_desc")
-                                    output.append(": ").append(dd).append("\n\n")
-                                    paragraphsCount++
-                                    registerContent()
+                                val hasBlockCodeOrNested = child.selectFirst(
+                                    "pre, .code-example, .mw-geshi, .mw-highlight, .sourceCode, .highlight, .t-example-code, dl"
+                                ) != null
+                                if (hasBlockCodeOrNested) {
+                                    // Recorrer hijos en orden para preservar bloques de código y definiciones anidadas dentro de <dd>
+                                    val inlineBuffer = StringBuilder()
+                                    fun flushInlineBuffer() {
+                                        val txt = inlineBuffer.toString().trim()
+                                        if (txt.isNotEmpty()) {
+                                            output.append(": ").append(txt).append("\n\n")
+                                            paragraphsCount++
+                                            registerContent()
+                                        }
+                                        inlineBuffer.clear()
+                                    }
+                                    for (sub in child.childNodes()) {
+                                        if (sub is Element && sub.tagName().lowercase() in setOf("p", "pre", "div", "ul", "ol", "dl", "blockquote", "table", "figure")) {
+                                            flushInlineBuffer()
+                                            walkNode(sub)
+                                        } else {
+                                            when (sub) {
+                                                is TextNode -> inlineBuffer.append(sub.text())
+                                                is Element -> {
+                                                    collectLinks(sub, "links.definition_desc")
+                                                    inlineBuffer.append(formatInlineText(sub))
+                                                }
+                                            }
+                                        }
+                                    }
+                                    flushInlineBuffer()
+                                } else {
+                                    val dd = formatInlineText(child).trim()
+                                    if (dd.isNotBlank()) {
+                                        collectLinks(child, "links.definition_desc")
+                                        output.append(": ").append(dd).append("\n\n")
+                                        paragraphsCount++
+                                        registerContent()
+                                    }
                                 }
                             }
                         }
@@ -891,29 +960,6 @@ object StructuredContentParser {
             .replace("\r\n", "\n")
             .replace("\r", "\n")
             .trim('\n')
-    }
-
-    private fun detectCodeLanguage(el: Element, content: String): String {
-        val classHint = buildString {
-            append(el.className()).append(' ')
-            el.select("code, pre").forEach { append(it.className()).append(' ') }
-        }.lowercase()
-
-        return when {
-            classHint.contains("cpp") || classHint.contains("c++") || classHint.contains("source-cpp") -> "cpp"
-            classHint.contains("kotlin") -> "kotlin"
-            classHint.contains("java") && !classHint.contains("javascript") -> "java"
-            classHint.contains("python") || classHint.contains("py") -> "python"
-            classHint.contains("javascript") || classHint.contains("js") -> "javascript"
-            classHint.contains("typescript") || classHint.contains("ts") -> "typescript"
-            classHint.contains("bash") || classHint.contains("shell") || classHint.contains("sh") -> "bash"
-            classHint.contains("json") -> "json"
-            classHint.contains("xml") || classHint.contains("html") -> "html"
-            classHint.contains("sql") -> "sql"
-            classHint.contains("c ") || classHint.endsWith(" c") -> "c"
-            content.contains("#include") || content.contains("std::") -> "cpp"
-            else -> ""
-        }
     }
 
     private fun formatInlineText(el: Element): String {

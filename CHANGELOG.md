@@ -2,6 +2,30 @@
 
 Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año`
 
+## [0.2.1.1.0.2026] — Versión pública `0.2.1.1` (versionCode `7`)
+
+### Corregido (Rama correctiva `0.2.1.x` — Bloques de código)
+- **Clasificador basado en evidencia (`CodeLanguageDetector`):**
+  - Eliminada la coincidencia de subcadena `"sh"` (causante de que `class="brush: html"` y `class="brush: css"` en MDN se etiquetaran como `bash`).
+  - Eliminada cualquier asignación por defecto a `bash`; fragmentos ambiguos o sin evidencia usan categoría neutral `""` (etiqueta visible `CÓDIGO` en la interfaz y bloque cercado sin lenguaje inventado en Markdown).
+  - Prioridad de detección verificable: atributos explícitos (`data-language`, `data-lang`, `data-code-lang`, `data-prism-lang`, `lang`), sintaxis `brush: <lang>`, tokens con prefijo (`language-*`, `lang-*`, `source-*`, `highlight-source-*`, `brush-*`), etiqueta del contenedor (`.example-header .language-name`), tokens de clase exactos (excluyendo `c` aislado) y heurísticas estrictas solo cuando la evidencia es inequívoca.
+  - Cada bloque auditado registra ahora lenguaje y origen exacto (`origen: class:brush`, `attr:*`, `wrapper:.language-name`, `heuristic`, `neutral`).
+- **Recuperación de bloques `<pre>` dentro de `<dd>` y `<li>` (`StructuredContentParser`):**
+  - En `<dl><dd>` con bloques de código o definiciones anidadas, los hijos se recorren en orden de lectura evitando aplanar `<pre>`/`<code>` a texto plano.
+  - En `<li>` con bloques de código, se excluye el código del texto plano y se emite como bloque cercado sin duplicaciones.
+  - Omitido `.example-header` dentro de `.code-example` para evitar filtrar etiquetas sueltas (`html`/`css`) como párrafos.
+- **Visualización neutral (`ResearchDetailScreen`):** `ContentBlock.Code` muestra `CÓDIGO` cuando el bloque no tiene lenguaje identificado.
+
+### Pruebas
+- Añadida `CodeBlockExtraction0211Test` (7 pruebas) con snapshot real de MDN `<img>` (`app/src/test/resources/regressions/mdn_img.html`, `237 776` bytes): recupera **12/12 bloques** (antes 9), **`html=10`, `css=2`, `bash=0`**.
+- Total JVM: **45/45 aprobadas** (0 fallos, 0 errores, 0 omitidas).
+
+### Pendiente dentro de `0.2.1.x` (NO iniciado `0.2.2`)
+- `0.2.1.2`: secciones estructurales (`<figure class="table-container">` que oculta `<table class="properties">` en `Technical summary`, `<details>/<summary>` y diagnóstico explícito de Shadow DOM/JS en `Browser compatibility`).
+- `0.2.1.3`: extracción y estado explícito de imágenes (`srcset`, `sizes`, `<picture>`, `<source>`, `loading`, dimensiones y representación real cuando aplique).
+- `0.2.1.4`: tablas (`rowspan`, `colspan`, `thead`/`tbody`/`tfoot`, tablas anidadas y tablas dentro de `<figure>`).
+- `0.2.1.5`: consolidación y regresión completa de la rama `0.2.1.x`.
+
 ## [0.2.1.0.0.2026] — Versión pública `0.2.1` (versionCode `6`)
 
 ### Mejorado (Auditoría y reparación estructural del extractor)
