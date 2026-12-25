@@ -16,11 +16,11 @@ android {
     applicationId = "com.aistudio.researchhub.bhxkrn"
     minSdk = 24
     targetSdk = 37
-    versionCode = 4
-    versionName = "0.1.1.2"
+    versionCode = 5
+    versionName = "0.1.2"
 
-    buildConfigField("String", "FULL_VERSION", "\"0.1.1.2.0.2026\"")
-    buildConfigField("String", "PUBLIC_VERSION", "\"0.1.1.2\"")
+    buildConfigField("String", "FULL_VERSION", "\"0.1.2.0.0.2026\"")
+    buildConfigField("String", "PUBLIC_VERSION", "\"0.1.2\"")
     buildConfigField("String", "GITHUB_OWNER", "\"blueorb14\"")
     buildConfigField("String", "GITHUB_REPO", "\"Investigador\"")
 

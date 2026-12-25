@@ -2,6 +2,26 @@
 
 Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año`
 
+## [0.1.2.0.0.2026] — Versión pública `0.1.2` (versionCode `5`)
+
+### Añadido
+- **Descarga autenticada directa desde GitHub Releases (`ApkUpdateDownloader`):**
+  - Descarga desde el endpoint de asset de la API de GitHub (`Accept: application/octet-stream`, `Authorization: Bearer`) compatible con repositorios privados.
+  - Progreso en tiempo real (bytes descargados / total y porcentaje), pausa/cancelación real y **reanudación automática por `Range: bytes=<offset>-`** (`206 Partial Content`, con reinicio seguro cuando el servidor responde `200 OK` o `416`).
+  - Descarga y validación del archivo complementario `.sha256` (respaldo al hash publicado en notas de la release). Rechaza y elimina automáticamente el archivo temporal si el hash no coincide o no existe referencia verificable.
+  - Limpieza automática de archivos temporales obsoletos en `cache/updates/`.
+- **Diagnóstico previo e instalador nativo (`ApkInstallerHelper`):**
+  - Inspección real del archivo APK antes de instalar mediante `PackageManager.getPackageArchiveInfo()` comprobando `applicationId`, `versionCode` y certificado SHA-256 contra la instalación actual (diagnostica `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, paquete distinto, `versionCode` no superior y archivos corruptos).
+  - Verificación de `canRequestPackageInstalls()` en Android 8+ con acceso directo a `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES`.
+  - Lanzamiento del instalador nativo de Android mediante `FileProvider` (`content://` + `FLAG_GRANT_READ_URI_PERMISSION` + `Intent.ACTION_VIEW` `application/vnd.android.package-archive`), siempre requiriendo confirmación manual del usuario.
+- **Interfaz de actualización en `SettingsScreen`:** barra de progreso, pausa/reanudación/descarte, estado de verificación SHA-256, aviso de compatibilidad, botón de autorización de apps desconocidas, botón **`Instalar actualización`** y acceso alternativo a GitHub en navegador.
+- **Pruebas unitarias (`ApkUpdateDownloaderTest`):** 9 pruebas nuevas cubriendo descarga autenticada con `.sha256`, rechazo por hash erróneo, rechazo sin hash verificable, reanudación `206`, respaldo `200 OK`, error de red con `.part` preservado, allow-list de dominios HTTPS, diagnóstico de conflictos y detección de asset `.sha256`.
+
+### Decisiones y limitaciones honestas
+- **Cambio de elegibilidad Google Play Creator Program:** esta versión declara `android.permission.REQUEST_INSTALL_PACKAGES` e implementa descarga/instalación directa de APK para distribución privada en GitHub Releases (solicitado explícitamente tras el aviso de `0.1.1.2`). Por ello **no es elegible para Google Play Creator Program**.
+- **Firma Debug compatible:** firmada con el mismo `debug.keystore` original (`19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`), conservando `applicationId` y subiendo `versionCode` a `5`.
+- **Pendiente de verificación física:** no hay Moto G52, emulador ni conexión autenticada a GitHub Releases desde este entorno.
+
 ## [0.1.1.2.0.2026] — Versión pública `0.1.1.2` (versionCode `4`)
 
 ### Mejorado

@@ -68,10 +68,9 @@ object ReleaseMetadataParser {
 /**
  * Cliente de consulta para Releases de GitHub (compatible con repositorio privado).
  *
- * Cumplimiento de Google Play Creator Program:
- * No utiliza REQUEST_INSTALL_PACKAGES ni descarga/instala APKs directamente dentro de la app;
- * muestra información verificada de la release (incluyendo SHA-256, versionCode y alertas de
- * compatibilidad) y abre el enlace oficial mediante Intent.ACTION_VIEW sin permisos adicionales.
+ * A partir de 0.1.2 (distribución privada fuera de Google Play Creator Program),
+ * aporta metadatos verificables (asset IDs de APK y .sha256, SHA-256, versionCode y firma)
+ * consumidos por [ApkUpdateDownloader] y [ApkInstallerHelper].
  */
 class GitHubUpdateClient(
     private val owner: String = AppInfo.REPO_OWNER,
@@ -207,6 +206,10 @@ class GitHubUpdateClient(
                         val apkAsset = best.assets.firstOrNull {
                             it.name.endsWith(".apk", ignoreCase = true)
                         }
+                        val sha256Asset = best.assets.firstOrNull { asset ->
+                            val lower = asset.name.lowercase()
+                            lower.endsWith(".sha256") || lower.endsWith(".sha256.txt")
+                        }
                         val warning = ReleaseMetadataParser.evaluateCompatibilityWarning(
                             meta = bestMeta,
                             currentApplicationId = currentApplicationId,
@@ -238,7 +241,10 @@ class GitHubUpdateClient(
                                 certSha256 = bestMeta.certSha256,
                                 compatibilityWarning = warning,
                                 apkAssetId = apkAsset?.id,
-                                certCompatible = certCompatible
+                                certCompatible = certCompatible,
+                                sha256AssetId = sha256Asset?.id,
+                                sha256AssetName = sha256Asset?.name,
+                                sha256DownloadUrl = sha256Asset?.browserDownloadUrl
                             )
                         )
                     }

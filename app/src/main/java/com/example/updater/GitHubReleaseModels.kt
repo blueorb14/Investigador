@@ -47,7 +47,10 @@ data class AvailableReleaseInfo(
     val certSha256: String? = null,
     val compatibilityWarning: String? = null,
     val apkAssetId: Long? = null,
-    val certCompatible: Boolean? = null
+    val certCompatible: Boolean? = null,
+    val sha256AssetId: Long? = null,
+    val sha256AssetName: String? = null,
+    val sha256DownloadUrl: String? = null
 )
 
 sealed class UpdateCheckResult {

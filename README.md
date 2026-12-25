@@ -4,9 +4,9 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 
 - **Propietario:** `blueorb14`
 - **Repositorio privado:** `blueorb14/Investigador` (`https://github.com/blueorb14/Investigador`)
-- **Versión pública:** `0.1.1.2`
-- **Versión completa:** `0.1.1.2.0.2026`
-- **versionCode:** `4`
+- **Versión pública:** `0.1.2`
+- **Versión completa:** `0.1.2.0.0.2026`
+- **versionCode:** `5`
 - **applicationId:** `com.aistudio.researchhub.bhxkrn`
 - **Idioma de interfaz:** Español
 - **Dispositivo prioritario:** Motorola Moto G52 (Android 13, ARM64, Snapdragon 680, 6 GB RAM)
@@ -20,8 +20,8 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 4. **Diagnóstico verificable y distinción entre extracción y verificación**: conteo real de elementos extraídos, descartados y no procesables, más advertencias de encabezados vacíos o extracción potencialmente incompleta. Ninguna fuente descargada se marca como verificada automáticamente.
 5. **Formato propio `.rhub` (ZIP)** con `manifest.json`, `investigation.md`, `sources.json` (con `diagnostics` opcional compatible con paquetes v1.0) y `metadata/info.json`. Importación protegida contra **Zip Slip**, rutas absolutas y descompresión excesiva.
 6. **Exportación e importación**: exportar `.md` y `.rhub` (SAF sin permisos de almacenamiento), copiar al portapapeles, compartir mediante Android Sharesheet (`FileProvider`), e importar `.rhub`, `.md`, `.json` y `.txt`.
-7. **Comprobador de actualizaciones en GitHub Releases**: almacenamiento cifrado del token personal con **Android Keystore (AES-256-GCM)**, validación real contra `blueorb14/Investigador`, comparador de versión de 6 segmentos y borrado de credenciales.
-   - *Nota de cumplimiento (Google Play Creator Program):* no se declara `REQUEST_INSTALL_PACKAGES` ni se instalan APKs desde dentro de la app; al detectar una versión más reciente se abre el enlace oficial de la release con `Intent.ACTION_VIEW`.
+7. **Actualizador interno desde GitHub Releases (0.1.2)**: almacenamiento cifrado del token personal con **Android Keystore (AES-256-GCM)**, validación real contra `blueorb14/Investigador`, descarga autenticada con progreso y reanudación (`Range`), verificación **SHA-256** del `.sha256` adjunto, inspección previa de compatibilidad (`applicationId`, `versionCode`, certificado) e invocación del instalador nativo de Android mediante `FileProvider` (siempre con confirmación del usuario).
+   - *Nota de distribución:* al declarar `REQUEST_INSTALL_PACKAGES` para instalación privada desde GitHub, esta compilación **no es elegible para Google Play Creator Program**.
 
 ## Estructura del proyecto
 
@@ -61,3 +61,4 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 - [docs/CI_CD_GITHUB_ACTIONS.md](docs/CI_CD_GITHUB_ACTIONS.md)
 - [docs/IMPLEMENTATION_REPORT_0.1.1.1.md](docs/IMPLEMENTATION_REPORT_0.1.1.1.md)
 - [docs/IMPLEMENTATION_REPORT_0.1.1.2.md](docs/IMPLEMENTATION_REPORT_0.1.1.2.md)
+- [docs/IMPLEMENTATION_REPORT_0.1.2.md](docs/IMPLEMENTATION_REPORT_0.1.2.md)

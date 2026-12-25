@@ -242,6 +242,14 @@ fun ResearchHubApp(
                             onValidateAndSaveToken = viewModel::saveAndValidateGitHubToken,
                             onCheckUpdates = viewModel::checkGitHubUpdates,
                             onClearToken = viewModel::clearGitHubToken,
+                            onDownloadUpdate = { release, resume ->
+                                viewModel.startApkDownload(release, resumeIfPossible = resume)
+                            },
+                            onPauseOrCancelDownload = viewModel::pauseOrCancelApkDownload,
+                            onDiscardDownload = viewModel::discardDownloadedUpdate,
+                            onInstallUpdate = viewModel::installVerifiedUpdate,
+                            onOpenUnknownSourcesSettings = viewModel::openUnknownSourcesSettings,
+                            onRefreshInstallPermission = viewModel::refreshInstallPermissionState,
                             onOpenUrl = viewModel::openExternalUrl,
                             formatAssetSize = viewModel::formatAssetSize
                         )

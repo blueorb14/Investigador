@@ -18,11 +18,19 @@ import com.example.model.ResearchRecord
 import com.example.model.ResearchStatus
 import com.example.model.SourceExtractionStatus
 import com.example.model.VerificationStatus
+import com.example.updater.ApkCompatibilityReport
+import com.example.updater.ApkInstallerHelper
+import com.example.updater.ApkUpdateDownloader
+import com.example.updater.AvailableReleaseInfo
 import com.example.updater.GitHubUpdateClient
+import com.example.updater.LaunchInstallResult
 import com.example.updater.SecureTokenStore
+import com.example.updater.Sha256VerificationResult
 import com.example.updater.SigningInfoHelper
 import com.example.updater.UpdateCheckResult
+import com.example.updater.UpdateDownloadState
 import com.example.updater.VersionComparator
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,7 +59,10 @@ data class UpdaterUiState(
     val isCheckingUpdates: Boolean = false,
     val validationMessage: String? = null,
     val validationSuccess: Boolean? = null,
-    val checkResult: UpdateCheckResult = UpdateCheckResult.NotConfigured
+    val checkResult: UpdateCheckResult = UpdateCheckResult.NotConfigured,
+    val downloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+    val needsUnknownSourcesPermission: Boolean = false,
+    val installedCertSha256: String? = null
 )
 
 class ResearchViewModel(application: Application) : AndroidViewModel(application) {
@@ -62,11 +73,22 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     private val rhubManager = RhubFormatManager()
     private val textImportManager = TextImportManager(rhubManager)
     private val tokenStore = SecureTokenStore(application)
+    private val installedCertSha256 = SigningInfoHelper.getInstalledCertSha256(application)
     private val updateClient = GitHubUpdateClient(
-        installedCertSha256 = SigningInfoHelper.getInstalledCertSha256(application)
+        installedCertSha256 = installedCertSha256
+    )
+    private val apkDownloader = ApkUpdateDownloader(
+        updatesDir = File(application.cacheDir, "updates")
     )
 
     private val extractionJobs = mutableMapOf<String, Job>()
+    private var updateDownloadJob: Job? = null
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            apkDownloader.cleanupOldUpdates()
+        }
+    }
 
     val researches: StateFlow<List<ResearchRecord>> = repository.observeAll()
         .stateIn(
@@ -85,7 +107,9 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                 UpdateCheckResult.UpToDate(latestTag = null)
             } else {
                 UpdateCheckResult.NotConfigured
-            }
+            },
+            needsUnknownSourcesPermission = !ApkInstallerHelper.canInstallPackages(application),
+            installedCertSha256 = installedCertSha256
         )
     )
     val updaterState: StateFlow<UpdaterUiState> = _updaterState.asStateFlow()
@@ -491,14 +515,227 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearGitHubToken() {
+        updateDownloadJob?.cancel()
         tokenStore.clearToken()
+        viewModelScope.launch(Dispatchers.IO) { apkDownloader.cleanupOldUpdates() }
         _updaterState.value = UpdaterUiState(
             hasStoredToken = false,
             checkResult = UpdateCheckResult.NotConfigured,
             validationMessage = "Credenciales de GitHub eliminadas del dispositivo.",
-            validationSuccess = null
+            validationSuccess = null,
+            downloadState = UpdateDownloadState.Idle,
+            needsUnknownSourcesPermission = !ApkInstallerHelper.canInstallPackages(getApplication()),
+            installedCertSha256 = installedCertSha256
         )
         emitMessage("Token eliminado.")
+    }
+
+    fun startApkDownload(release: AvailableReleaseInfo, resumeIfPossible: Boolean = true) {
+        val token = tokenStore.getToken()
+        if (token.isNullOrBlank()) {
+            emitMessage("Configura primero un token de acceso de GitHub.")
+            return
+        }
+        updateDownloadJob?.cancel()
+        val fileName = apkDownloader.safeApkFileName(release)
+        val initialBytes = if (resumeIfPossible) apkDownloader.getPartialBytes(release) else 0L
+        _updaterState.update {
+            it.copy(
+                downloadState = UpdateDownloadState.Downloading(
+                    releaseTag = release.tagName,
+                    fileName = fileName,
+                    bytesDownloaded = initialBytes,
+                    totalBytes = release.apkSizeBytes ?: 0L,
+                    isResumed = initialBytes > 0L
+                )
+            )
+        }
+
+        updateDownloadJob = viewModelScope.launch {
+            try {
+                val outcome = apkDownloader.downloadAndVerify(
+                    release = release,
+                    token = token,
+                    allowResume = resumeIfPossible,
+                    onProgress = { downloaded, total, isResumed ->
+                        _updaterState.update { prev ->
+                            prev.copy(
+                                downloadState = UpdateDownloadState.Downloading(
+                                    releaseTag = release.tagName,
+                                    fileName = fileName,
+                                    bytesDownloaded = downloaded,
+                                    totalBytes = total,
+                                    isResumed = isResumed
+                                )
+                            )
+                        }
+                    },
+                    onVerifying = { stepLabel ->
+                        _updaterState.update { prev ->
+                            prev.copy(
+                                downloadState = UpdateDownloadState.Verifying(
+                                    releaseTag = release.tagName,
+                                    stepLabel = stepLabel
+                                )
+                            )
+                        }
+                    }
+                )
+
+                val apkFile = outcome.apkFile
+                val shaResult = outcome.sha256Result
+                if (apkFile != null && shaResult is Sha256VerificationResult.Match) {
+                    _updaterState.update { prev ->
+                        prev.copy(
+                            downloadState = UpdateDownloadState.Verifying(
+                                releaseTag = release.tagName,
+                                stepLabel = "Comprobando paquete, versionCode y firma…"
+                            )
+                        )
+                    }
+                    val compatibility = withContext(Dispatchers.IO) {
+                        ApkInstallerHelper.inspectApkCompatibility(
+                            context = getApplication(),
+                            apkFile = apkFile,
+                            installedVersionCodeOverride = AppInfo.VERSION_CODE.toLong(),
+                            installedCertSha256Override = installedCertSha256
+                        )
+                    }
+
+                    if (compatibility.isCompatible) {
+                        _updaterState.update { prev ->
+                            prev.copy(
+                                downloadState = UpdateDownloadState.ReadyToInstall(
+                                    releaseTag = release.tagName,
+                                    apkFile = apkFile,
+                                    fileSizeBytes = apkFile.length(),
+                                    verifiedSha256 = shaResult.computedSha256,
+                                    sha256SourceLabel = shaResult.sourceLabel,
+                                    compatibility = compatibility
+                                ),
+                                needsUnknownSourcesPermission = !ApkInstallerHelper.canInstallPackages(getApplication())
+                            )
+                        }
+                        emitMessage("Actualización descargada y verificada. Revisa y confirma la instalación.")
+                    } else {
+                        // Elimina APK incompatible por seguridad para no dejar residuos inservibles
+                        withContext(Dispatchers.IO) { apkFile.delete() }
+                        _updaterState.update { prev ->
+                            prev.copy(
+                                downloadState = UpdateDownloadState.Failed(
+                                    releaseTag = release.tagName,
+                                    reason = compatibility.message,
+                                    computedSha256 = shaResult.computedSha256,
+                                    expectedSha256 = shaResult.expectedSha256,
+                                    compatibility = compatibility,
+                                    canRetry = false
+                                )
+                            )
+                        }
+                        emitMessage(compatibility.message)
+                    }
+                } else if (outcome.wasInterrupted) {
+                    _updaterState.update { prev ->
+                        prev.copy(
+                            downloadState = UpdateDownloadState.PausedOrInterrupted(
+                                releaseTag = release.tagName,
+                                fileName = fileName,
+                                bytesDownloaded = outcome.bytesDownloaded,
+                                totalBytes = outcome.totalBytes,
+                                reason = outcome.errorMessage ?: "Descarga interrumpida.",
+                                canResume = outcome.canResume
+                            )
+                        )
+                    }
+                    emitMessage("Descarga interrumpida. Puedes reanudarla.")
+                } else {
+                    val computed = when (shaResult) {
+                        is Sha256VerificationResult.Mismatch -> shaResult.computedSha256
+                        is Sha256VerificationResult.MissingReference -> shaResult.computedSha256
+                        else -> null
+                    }
+                    val expected = (shaResult as? Sha256VerificationResult.Mismatch)?.expectedSha256
+                    _updaterState.update { prev ->
+                        prev.copy(
+                            downloadState = UpdateDownloadState.Failed(
+                                releaseTag = release.tagName,
+                                reason = outcome.errorMessage ?: "No se pudo completar la descarga.",
+                                computedSha256 = computed,
+                                expectedSha256 = expected,
+                                canRetry = true
+                            )
+                        )
+                    }
+                    emitMessage(outcome.errorMessage ?: "No se pudo completar la descarga.")
+                }
+            } catch (_: CancellationException) {
+                val savedBytes = apkDownloader.getPartialBytes(release)
+                _updaterState.update { prev ->
+                    prev.copy(
+                        downloadState = UpdateDownloadState.PausedOrInterrupted(
+                            releaseTag = release.tagName,
+                            fileName = fileName,
+                            bytesDownloaded = savedBytes,
+                            totalBytes = release.apkSizeBytes ?: 0L,
+                            reason = "Descarga pausada por el usuario.",
+                            canResume = savedBytes > 0L
+                        )
+                    )
+                }
+                emitMessage("Descarga pausada.")
+            } finally {
+                updateDownloadJob = null
+            }
+        }
+    }
+
+    fun pauseOrCancelApkDownload() {
+        updateDownloadJob?.cancel()
+    }
+
+    fun discardDownloadedUpdate() {
+        updateDownloadJob?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            apkDownloader.cleanupOldUpdates()
+        }
+        _updaterState.update { it.copy(downloadState = UpdateDownloadState.Idle) }
+        emitMessage("Archivo temporal de actualización eliminado.")
+    }
+
+    fun refreshInstallPermissionState() {
+        _updaterState.update {
+            it.copy(needsUnknownSourcesPermission = !ApkInstallerHelper.canInstallPackages(getApplication()))
+        }
+    }
+
+    fun openUnknownSourcesSettings() {
+        runCatching {
+            val intent = ApkInstallerHelper.createUnknownSourcesSettingsIntent(getApplication())
+            getApplication<Application>().startActivity(intent)
+        }.onFailure {
+            emitMessage("No se pudieron abrir los ajustes de instalación de apps desconocidas.")
+        }
+    }
+
+    fun installVerifiedUpdate() {
+        val state = _updaterState.value.downloadState
+        if (state !is UpdateDownloadState.ReadyToInstall) {
+            emitMessage("No hay una actualización verificada lista para instalar.")
+            return
+        }
+        when (val result = ApkInstallerHelper.launchInstaller(getApplication(), state.apkFile)) {
+            LaunchInstallResult.Launched -> {
+                emitMessage("Abriendo instalador de Android. Confirma para actualizar sin perder tus datos.")
+            }
+            LaunchInstallResult.NeedsUnknownSourcesPermission -> {
+                _updaterState.update { it.copy(needsUnknownSourcesPermission = true) }
+                emitMessage("Autoriza la instalación de apps desconocidas para continuar.")
+                openUnknownSourcesSettings()
+            }
+            is LaunchInstallResult.Error -> {
+                emitMessage(result.message)
+            }
+        }
     }
 
     fun formatAssetSize(bytes: Long?): String = updateClient.formatBytes(bytes)
@@ -515,6 +752,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         extractionJobs.values.forEach { it.cancel() }
+        updateDownloadJob?.cancel()
         super.onCleared()
     }
 }
