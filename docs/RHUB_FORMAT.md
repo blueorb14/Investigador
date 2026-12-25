@@ -9,15 +9,16 @@ investigacion.rhub (ZIP)
 ├── manifest.json       # Metadatos principales y estructura del documento
 ├── investigation.md    # Documento legible en Markdown (5 secciones)
 ├── sources.json        # Listado detallado de fuentes y estados de extracción/verificación
+├── images/             # Imágenes locales verificadas (implementado desde 0.2.1.2; opcional)
 └── metadata/
     └── info.json       # Información del generador y fecha ISO de exportación
 ```
 
-## Extensiones previstas (sin implementar en 0.1)
+## Extensiones previstas (sin implementar aún)
 
 El manifiesto reserva el arreglo `futureExtensions` para admitir sin romper compatibilidad:
-- `images/`
-- `tables/`
+- `images/` *(implementado desde `0.2.1.2` con validación de magic bytes y prefijo interno `rhub-zip:`)*
+- `tables/` *(pendiente como carpeta separada; las tablas ya se serializan dentro de `sources.json` desde `0.2.1.3`)*
 - `code/`
 - `attachments/`
 - `history/`
@@ -52,6 +53,7 @@ El manifiesto reserva el arreglo `futureExtensions` para admitir sin romper comp
 
 1. Se rechaza cualquier entrada ZIP con ruta absoluta (`/`, `\`, `C:\`), caracteres nulos o secuencias `..`.
 2. Se valida la ruta canónica contra un directorio raíz virtual para impedir ataques **Zip Slip**.
-3. Límite máximo de entradas: `64`.
-4. Límite máximo de tamaño total descomprimido: `10 MB`.
-5. No se ejecuta ni extrae código dinámico ni binarios.
+3. Límite máximo de entradas: `128`.
+4. Límite máximo de tamaño total descomprimido: `25 MB`.
+5. Límite máximo de imágenes empaquetadas por archivo: `12 MB` (y `3 MB` por imagen individual, validadas por *magic bytes*).
+6. No se ejecuta ni extrae código dinámico ni binarios ejecutables.

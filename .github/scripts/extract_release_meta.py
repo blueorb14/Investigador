@@ -195,11 +195,11 @@ def cmd_generate_release(args: argparse.Namespace) -> None:
 - **Registro de compilación:** {run_url}
 
 ### Integridad y actualización
-1. Descarga `{apk_path.name}` y `{apk_path.name}.sha256` desde un navegador autenticado en GitHub (en repositorios privados, la app móvil de GitHub puede fallar al redirigir la descarga).
+1. Descarga `{apk_path.name}` y `{apk_path.name}.sha256` desde la página de Releases (en repositorios privados, usa un navegador autenticado en GitHub si la app móvil falla al redirigir).
 2. Comprueba que la huella SHA-256 coincida antes de instalar.
 3. Para actualizar una instalación existente sin perder datos locales, el `applicationId` y el `Certificado SHA-256` deben coincidir y el `versionCode` debe ser superior.
 
-*Nota de cumplimiento:* el actualizador interno no declara `REQUEST_INSTALL_PACKAGES` y abre esta release en el navegador sin instalar automáticamente.
+*Nota de cumplimiento:* desde `0.1.2`, el actualizador interno declara `REQUEST_INSTALL_PACKAGES` para descargar, verificar SHA-256 y lanzar el instalador nativo de Android (siempre con confirmación manual del usuario). Por ello esta compilación está orientada a distribución directa en GitHub Releases y no es elegible para Google Play Creator Program.
 """
     notes_file.write_text(notes, encoding="utf-8")
 

@@ -10,7 +10,7 @@ Se activa automáticamente con cada **`push` a la rama `main`**, con etiquetas `
 
 ## 1. Auditoría de firma actual (crítica para actualizar sin perder datos)
 
-Los APKs generados hasta ahora (`v0.1` y `v0.1.1`) están firmados con el mismo `debug.keystore`:
+Los APKs generados en la serie `0.1`–`0.2.1.4` comparten el mismo certificado `debug.keystore`:
 - **Alias:** `androiddebugkey`
 - **DN del certificado:** `CN=Android Debug, O=Android, C=US`
 - **SHA-256:** `19:DE:4A:91:7D:35:89:99:72:83:0F:39:05:51:3B:12:44:20:0D:82:6D:CB:BD:77:45:B6:A7:1F:18:AD:17:A7`
@@ -73,7 +73,8 @@ En **Settings → Actions → General → Workflow permissions**:
 - Si dos compilaciones comparten la misma `FULL_VERSION`, desempata por `versionCode` (parseado de las notas) y después por `published_at`.
 - Si la release publicada tiene `versionCode` mayor que el instalado (incluso con la misma `FULL_VERSION`), la detecta como actualización disponible.
 - Muestra `versionCode`, huella SHA-256 abreviada y cualquier alerta de compatibilidad (`applicationId` distinto o `versionCode <= instalado`).
-- Por cumplimiento de Google Play Creator Program, **no descarga ni instala APKs automáticamente**; abre la página oficial de la release con `Intent.ACTION_VIEW`.
+- A partir de `0.1.2`, la app declara `REQUEST_INSTALL_PACKAGES`, descarga el APK autenticado con progreso/reanudación, verifica el hash SHA-256 e invoca el instalador nativo de Android (siempre con confirmación manual del usuario). Por ello esta compilación está pensada para distribución directa desde GitHub Releases y **no** es elegible para Google Play Creator Program.
+- *Endurecimiento CI recomendado:* las acciones de terceros en `.github/workflows/build-release-apk.yml` usan actualmente etiquetas mutables (`@v4`, `@v2`). Se recomienda fijarlas a su SHA de commit verificado en una revisión dedicada.
 
 ---
 
