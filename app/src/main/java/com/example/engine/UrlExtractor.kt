@@ -124,7 +124,7 @@ class UrlExtractor(
                     )
                 }
 
-                val bytes = readLimitedBytes(body.byteStream(), MAX_DOWNLOAD_BYTES)
+                val (bytes, downloadTruncated) = readLimitedBytes(body.byteStream(), MAX_DOWNLOAD_BYTES)
                 if (bytes.isEmpty()) {
                     return@withContext ExtractionResult(
                         originalUrl = valid.normalizedUrl,
@@ -170,7 +170,19 @@ class UrlExtractor(
                                 contentSourceKind = "Texto plano",
                                 selectedContainer = mimeOnly,
                                 paragraphsCount = lineCount,
-                                extractedChars = trimmed.length
+                                extractedChars = trimmed.length,
+                                pageAccessible = true,
+                                sourceIdentified = true,
+                                integrityState = if (rawBody.trim().length > AppInfo.MAX_EXTRACTED_TEXT_CHARS || downloadTruncated) {
+                                    "PARCIAL"
+                                } else {
+                                    "COMPLETA_ESTRUCTURALMENTE"
+                                },
+                                factualVerificationState = "NO_VERIFICADA",
+                                rawBodyBytes = bytes.size,
+                                downloadTruncated = downloadTruncated,
+                                textTruncated = rawBody.trim().length > AppInfo.MAX_EXTRACTED_TEXT_CHARS,
+                                potentiallyIncomplete = rawBody.trim().length > AppInfo.MAX_EXTRACTED_TEXT_CHARS || downloadTruncated
                             )
                         )
                     }
@@ -181,7 +193,9 @@ class UrlExtractor(
                     originalUrl = valid.normalizedUrl,
                     finalUrl = finalUrl,
                     httpStatusCode = code,
-                    mimeType = mimeOnly
+                    mimeType = mimeOnly,
+                    rawBodyBytes = bytes.size,
+                    downloadTruncated = downloadTruncated
                 )
             }
         } catch (ce: CancellationException) {
@@ -264,7 +278,9 @@ class UrlExtractor(
         originalUrl: String,
         finalUrl: String?,
         httpStatusCode: Int?,
-        mimeType: String?
+        mimeType: String?,
+        rawBodyBytes: Int? = html.toByteArray(Charsets.UTF_8).size,
+        downloadTruncated: Boolean = false
     ): ExtractionResult {
         val doc: Document = Jsoup.parse(html, finalUrl ?: originalUrl)
         val rawTitle = doc.title().trim()
@@ -294,7 +310,9 @@ class UrlExtractor(
             selection = selection,
             baseUrl = finalUrl ?: originalUrl,
             metaDescription = metaDescription,
-            requiresDynamicJsHint = isJsHint
+            requiresDynamicJsHint = isJsHint,
+            rawBodyBytes = rawBodyBytes,
+            downloadTruncated = downloadTruncated
         )
         val combinedText = parsed.markdown
         val diagnostics = parsed.diagnostics
@@ -310,6 +328,9 @@ class UrlExtractor(
                 status = SourceExtractionStatus.BLOCKED_OR_PROTECTED,
                 errorDetail = "La página parece protegida contra extracción automática (verificación o cortafuegos). No se ha eludido ninguna protección.",
                 diagnostics = diagnostics.copy(
+                    pageAccessible = false,
+                    integrityState = "FALLIDA",
+                    factualVerificationState = "NO_VERIFICADA",
                     potentiallyIncomplete = true,
                     warnings = diagnostics.warnings + "Se detectó un posible desafío de protección anti-bot."
                 )
@@ -327,6 +348,9 @@ class UrlExtractor(
                 status = SourceExtractionStatus.REQUIRES_AUTH,
                 errorDetail = "La página parece requerir inicio de sesión o autenticación para consultar su contenido.",
                 diagnostics = diagnostics.copy(
+                    pageAccessible = false,
+                    integrityState = "FALLIDA",
+                    factualVerificationState = "NO_VERIFICADA",
                     potentiallyIncomplete = true,
                     warnings = diagnostics.warnings + "Se detectó un formulario de inicio de sesión."
                 )
@@ -353,6 +377,9 @@ class UrlExtractor(
                     "La página se descargó pero no contiene texto extraíble."
                 },
                 diagnostics = diagnostics.copy(
+                    pageAccessible = true,
+                    integrityState = "FALLIDA",
+                    factualVerificationState = "NO_VERIFICADA",
                     potentiallyIncomplete = true,
                     requiresDynamicJs = isJsLikely,
                     warnings = diagnostics.warnings + if (isJsLikely) {
@@ -375,6 +402,9 @@ class UrlExtractor(
                 status = SourceExtractionStatus.JS_REQUIRED,
                 errorDetail = "Solo se encontró un fragmento mínimo de texto; el contenido principal probablemente depende de JavaScript.",
                 diagnostics = diagnostics.copy(
+                    pageAccessible = true,
+                    integrityState = "PARCIAL",
+                    factualVerificationState = "NO_VERIFICADA",
                     potentiallyIncomplete = true,
                     requiresDynamicJs = true,
                     warnings = diagnostics.warnings + "Contenido parcialmente recuperable: se conservó el texto estático disponible, pero faltaría contenido dinámico (JS)."
@@ -421,10 +451,11 @@ class UrlExtractor(
         }
     }
 
-    private fun readLimitedBytes(stream: java.io.InputStream, maxBytes: Int): ByteArray {
+    private fun readLimitedBytes(stream: java.io.InputStream, maxBytes: Int): Pair<ByteArray, Boolean> {
         val buffer = ByteArray(8 * 1024)
         val output = java.io.ByteArrayOutputStream()
         var total = 0
+        var truncated = false
         while (total < maxBytes) {
             val remaining = maxBytes - total
             val read = stream.read(buffer, 0, minOf(buffer.size, remaining))
@@ -432,7 +463,11 @@ class UrlExtractor(
             output.write(buffer, 0, read)
             total += read
         }
-        return output.toByteArray()
+        if (total >= maxBytes) {
+            // Sondear un byte adicional para confirmar si realmente quedó contenido sin leer
+            truncated = stream.read() != -1
+        }
+        return output.toByteArray() to truncated
     }
 
     private suspend fun Call.awaitResponse(): Response =

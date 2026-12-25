@@ -4,9 +4,9 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 
 - **Propietario:** `blueorb14`
 - **Repositorio privado:** `blueorb14/Investigador` (`https://github.com/blueorb14/Investigador`)
-- **Versión pública:** `0.1.2`
-- **Versión completa:** `0.1.2.0.0.2026`
-- **versionCode:** `5`
+- **Versión pública:** `0.2.1`
+- **Versión completa:** `0.2.1.0.0.2026`
+- **versionCode:** `6`
 - **applicationId:** `com.aistudio.researchhub.bhxkrn`
 - **Idioma de interfaz:** Español
 - **Dispositivo prioritario:** Motorola Moto G52 (Android 13, ARM64, Snapdragon 680, 6 GB RAM)
@@ -22,6 +22,7 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 6. **Exportación e importación**: exportar `.md` y `.rhub` (SAF sin permisos de almacenamiento), copiar al portapapeles, compartir mediante Android Sharesheet (`FileProvider`), e importar `.rhub`, `.md`, `.json` y `.txt`.
 7. **Actualizador interno desde GitHub Releases (0.1.2)**: almacenamiento cifrado del token personal con **Android Keystore (AES-256-GCM)**, validación real contra `blueorb14/Investigador`, descarga autenticada con progreso y reanudación (`Range`), verificación **SHA-256** del `.sha256` adjunto, inspección previa de compatibilidad (`applicationId`, `versionCode`, certificado) e invocación del instalador nativo de Android mediante `FileProvider` (siempre con confirmación del usuario).
    - *Nota de distribución:* al declarar `REQUEST_INSTALL_PACKAGES` para instalación privada desde GitHub, esta compilación **no es elegible para Google Play Creator Program**.
+8. **Auditoría y reparación estructural del extractor (0.2.1)**: preservación de `<header>` interno con título propio del artículo, contenedores institucionales (`#body-section`, `#main-content`, `.usa-layout-docs__main`), detección de secciones vacías entre encabezados, limpieza de marcadores `[edit]`/`¶`/`#`, recolección ampliada de enlaces y citas internas `#ref-*` con vista previa del destino, registro explícito de truncamientos (`LINKS`, `IMAGES`, `TEXT`, `DOWNLOAD_BYTES`), diagnóstico de 6 niveles y vista expandible de auditoría por elemento en `ResearchDetailScreen`.
 
 ## Estructura del proyecto
 
@@ -62,3 +63,4 @@ Aplicación Android nativa (Kotlin + Jetpack Compose + Room) orientada al uso lo
 - [docs/IMPLEMENTATION_REPORT_0.1.1.1.md](docs/IMPLEMENTATION_REPORT_0.1.1.1.md)
 - [docs/IMPLEMENTATION_REPORT_0.1.1.2.md](docs/IMPLEMENTATION_REPORT_0.1.1.2.md)
 - [docs/IMPLEMENTATION_REPORT_0.1.2.md](docs/IMPLEMENTATION_REPORT_0.1.2.md)
+- [docs/IMPLEMENTATION_REPORT_0.2.1.md](docs/IMPLEMENTATION_REPORT_0.2.1.md)

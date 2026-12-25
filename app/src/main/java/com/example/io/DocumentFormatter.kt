@@ -1,6 +1,7 @@
 package com.example.io
 
 import com.example.AppInfo
+import com.example.model.LinkKind
 import com.example.model.ResearchRecord
 import com.example.model.ResearchSource
 import com.example.model.SourceExtractionStatus
@@ -67,11 +68,25 @@ object DocumentFormatter {
         if (diag.extractedLinks.isEmpty() && diag.extractedImages.isEmpty() && diag.unprocessedNotes.isEmpty()) {
             return ""
         }
+        val externalLinks = diag.extractedLinks.filter { it.kind == LinkKind.EXTERNAL }
+        val internalRefs = diag.extractedLinks.filter { it.kind == LinkKind.INTERNAL_REFERENCE }
         return buildString {
-            if (diag.extractedLinks.isNotEmpty()) {
-                appendLine("### Enlaces relevantes encontrados en el contenido (${diag.extractedLinks.size})")
-                diag.extractedLinks.forEach { link ->
+            if (externalLinks.isNotEmpty()) {
+                appendLine("### Enlaces relevantes encontrados en el contenido (${externalLinks.size})")
+                externalLinks.forEach { link ->
                     appendLine("- [${link.text}](${link.url})")
+                }
+                if (diag.linksTruncated && diag.omittedLinksCount > 0) {
+                    appendLine("- *Nota:* se omitieron ${diag.omittedLinksCount} enlace(s)/referencia(s) por el límite actual de extracción.")
+                }
+                appendLine()
+            }
+            if (internalRefs.isNotEmpty()) {
+                appendLine("### Referencias internas / citas detectadas (${internalRefs.size})")
+                internalRefs.forEach { ref ->
+                    val target = ref.resolvedTargetText?.takeIf { it.isNotBlank() }?.let { " → $it" }.orEmpty()
+                    val dest = ref.citationTargetId?.let { " (`#$it`)" } ?: " (`${ref.url}`)"
+                    appendLine("- **${ref.text}**$dest$target")
                 }
                 appendLine()
             }
@@ -80,6 +95,9 @@ object DocumentFormatter {
                 diag.extractedImages.forEach { img ->
                     val desc = img.caption?.takeIf { it.isNotBlank() } ?: img.alt
                     appendLine("- $desc — ${img.url}")
+                }
+                if (diag.imagesTruncated && diag.omittedImagesCount > 0) {
+                    appendLine("- *Nota:* se omitieron ${diag.omittedImagesCount} imagen(es) por el límite actual de extracción.")
                 }
                 appendLine()
             }
@@ -164,21 +182,41 @@ object DocumentFormatter {
                 source.diagnostics?.let { diag ->
                     appendLine()
                     appendLine("#### Diagnóstico de extracción")
-                    appendLine("- **Tipo detectado:** ${diag.contentSourceKind} (`${diag.selectedContainer}`)")
+                    appendLine("- **1. Página accesible:** ${if (diag.pageAccessible) "Sí" else "No"}")
+                    appendLine("- **2. Fuente identificada:** ${if (diag.sourceIdentified) "Sí" else "No"} — ${diag.contentSourceKind} (`${diag.selectedContainer}`)")
                     appendLine(
-                        "- **Estructura extraída:** ${diag.headingsCount} encabezados · " +
-                            "${diag.paragraphsCount} párrafos · ${diag.listItemsCount} ítems de lista · " +
-                            "${diag.codeBlocksCount} bloques de código · ${diag.tablesCount} tablas · " +
-                            "${diag.blockquotesCount} citas"
+                        "- **3. Contenido extraído:** ${diag.extractedChars} caracteres · " +
+                            "${diag.headingsCount} encabezados · ${diag.paragraphsCount} párrafos · " +
+                            "${diag.listItemsCount} ítems de lista · ${diag.codeBlocksCount} bloques de código · " +
+                            "${diag.tablesCount} tablas · ${diag.blockquotesCount} citas"
                     )
                     appendLine(
-                        "- **Material y limpieza:** ${diag.relevantLinksCount} enlaces relevantes · " +
+                        "- **4. Conservados / descartados / no procesables:** " +
+                            "${diag.relevantLinksCount} enlaces (${diag.referenceLinksCount} citas internas) · " +
                             "${diag.imagesWithAltCount} imágenes con descripción · " +
                             "${diag.discardedElementsCount} elementos descartados · " +
+                            "${diag.discardedLinksCount} enlaces filtrados · " +
                             "${diag.unprocessedElementsCount} no procesables"
                     )
+                    appendLine("- **5. Integridad de extracción:** ${diag.integrityState}")
+                    appendLine("- **6. Verificación factual:** ${diag.factualVerificationState}")
+                    if (diag.rawBodyBytes != null) {
+                        appendLine("- **Tamaño HTML descargado:** ${diag.rawBodyBytes} bytes${if (diag.downloadTruncated) " (truncado)" else ""}")
+                    }
+                    if (diag.truncations.isNotEmpty()) {
+                        appendLine("- **Límites/truncamientos aplicados:**")
+                        diag.truncations.forEach { t -> appendLine("  - [${t.kind}] ${t.note}") }
+                    }
+                    if (diag.auditEntries.isNotEmpty() || diag.omittedAuditEntriesCount > 0) {
+                        val omittedSuffix = if (diag.omittedAuditEntriesCount > 0) {
+                            " (+${diag.omittedAuditEntriesCount} omitidos por límite)"
+                        } else {
+                            ""
+                        }
+                        appendLine("- **Auditoría por elemento:** ${diag.auditEntries.size} registro(s)$omittedSuffix")
+                    }
                     if (diag.potentiallyIncomplete) {
-                        appendLine("- **Integridad:** Potencialmente incompleta (HTTP ${source.httpStatusCode ?: "?"} no garantiza extracción completa).")
+                        appendLine("- **Aviso de integridad:** Potencialmente incompleta (HTTP ${source.httpStatusCode ?: "?"} no garantiza extracción completa).")
                     }
                     if (diag.discardedCategories.isNotEmpty()) {
                         appendLine("- **Categorías descartadas:** ${diag.discardedCategories.joinToString(", ")}")

@@ -26,6 +26,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
@@ -60,6 +62,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.io.DocumentFormatter
+import com.example.model.AuditDecision
 import com.example.model.ExtractionDiagnostics
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.model.ResearchRecord
@@ -645,6 +648,8 @@ private fun DiagnosticsSummaryPanel(
     diagnostics: ExtractionDiagnostics,
     httpStatusCode: Int?
 ) {
+    var auditExpanded by remember { mutableStateOf(false) }
+
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
@@ -663,28 +668,58 @@ private fun DiagnosticsSummaryPanel(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
+                text = "1. Accesible: ${if (diagnostics.pageAccessible) "Sí" else "No"} · 2. Fuente identificada: ${if (diagnostics.sourceIdentified) "Sí" else "No"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
                 text = "${diagnostics.contentSourceKind} · Contenedor: ${diagnostics.selectedContainer}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary
             )
             Text(
-                text = "Encabezados: ${diagnostics.headingsCount} · Párrafos: ${diagnostics.paragraphsCount} · Listas: ${diagnostics.listItemsCount} · " +
+                text = "3. Extraído: ${diagnostics.extractedChars} chars · Encabezados: ${diagnostics.headingsCount} · Párrafos: ${diagnostics.paragraphsCount} · Listas: ${diagnostics.listItemsCount} · " +
                     "Código: ${diagnostics.codeBlocksCount} · Tablas: ${diagnostics.tablesCount} · Citas: ${diagnostics.blockquotesCount}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = "Enlaces: ${diagnostics.relevantLinksCount} · Imágenes con descripción: ${diagnostics.imagesWithAltCount} · " +
+                text = "4. Enlaces: ${diagnostics.relevantLinksCount} (${diagnostics.referenceLinksCount} citas int.) · Imágenes con desc.: ${diagnostics.imagesWithAltCount} · " +
                     "Descartados: ${diagnostics.discardedElementsCount} · No procesables: ${diagnostics.unprocessedElementsCount}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Text(
+                text = "5. Integridad: ${diagnostics.integrityState} · 6. Verificación factual: ${diagnostics.factualVerificationState}",
+                style = MaterialTheme.typography.labelSmall,
+                color = when (diagnostics.integrityState) {
+                    "COMPLETA_ESTRUCTURALMENTE" -> MaterialTheme.colorScheme.primary
+                    "FALLIDA" -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.secondary
+                }
+            )
+            if (diagnostics.rawBodyBytes != null) {
+                Text(
+                    text = "Tamaño HTML descargado: ${diagnostics.rawBodyBytes} bytes${if (diagnostics.downloadTruncated) " (truncado)" else ""}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             if (diagnostics.potentiallyIncomplete) {
                 Text(
                     text = "Advertencia: contenido potencialmente incompleto (HTTP ${httpStatusCode ?: "?"} no garantiza completitud).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.secondary
                 )
+            }
+            if (diagnostics.truncations.isNotEmpty()) {
+                diagnostics.truncations.forEach { trunc ->
+                    Text(
+                        text = "• Truncado [${trunc.kind}]: ${trunc.note}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
             if (diagnostics.discardedCategories.isNotEmpty()) {
                 Text(
@@ -706,6 +741,83 @@ private fun DiagnosticsSummaryPanel(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (diagnostics.auditEntries.isNotEmpty() || diagnostics.omittedAuditEntriesCount > 0) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                TextButton(
+                    onClick = { auditExpanded = !auditExpanded },
+                    modifier = Modifier.testTag("toggle_audit_entries_button")
+                ) {
+                    Icon(
+                        imageVector = if (auditExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = if (auditExpanded) "Ocultar auditoría" else "Mostrar auditoría",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (auditExpanded) {
+                            "Ocultar auditoría por elemento (${diagnostics.auditEntries.size})"
+                        } else {
+                            "Ver auditoría por elemento (${diagnostics.auditEntries.size})"
+                        }
+                    )
+                }
+                if (auditExpanded) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("audit_entries_list")
+                    ) {
+                        diagnostics.auditEntries.forEach { entry ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "${entry.decision.label} · ${entry.elementType} · ${entry.ruleId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when (entry.decision) {
+                                            AuditDecision.KEPT -> MaterialTheme.colorScheme.primary
+                                            AuditDecision.DISCARDED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            AuditDecision.UNPROCESSABLE -> MaterialTheme.colorScheme.error
+                                        }
+                                    )
+                                    Text(
+                                        text = "Sección: ${entry.sectionPath}${entry.domSelector?.let { " · $it" }.orEmpty()} · Integridad: ${entry.integrityStatus}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = entry.reason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (!entry.preview.isNullOrBlank()) {
+                                        Text(
+                                            text = "Vista previa: ${entry.preview}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (diagnostics.omittedAuditEntriesCount > 0) {
+                            Text(
+                                text = "Nota: se omitieron ${diagnostics.omittedAuditEntriesCount} entrada(s) de auditoría adicionales por el límite de ${ExtractionDiagnostics.MAX_AUDIT_ENTRIES}.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                }
             }
         }
     }

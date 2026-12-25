@@ -3,12 +3,12 @@
 - **Repositorio objetivo:** `https://github.com/blueorb14/Investigador` (privado)
 - **Ruta directa a Releases:** `https://github.com/blueorb14/Investigador/releases`
 - **Paquete (`applicationId`):** `com.aistudio.researchhub.bhxkrn`
-- **Versión pública / interna actual:** `0.1.2` / `0.1.2.0.0.2026`
-- **versionCode:** `5`
-- **Archivo generado localmente:** `dist/ResearchHub-v0.1.2-debug.apk` (copia verificada de `app/build/outputs/apk/debug/app-debug.apk`)
-- **Tamaño exacto:** `22363134` bytes (`21.33 MiB` / `22.4 MB` aprox.)
-- **SHA-256:** `fbf5f7b449371a386f3197518f5268f39835c8749c871f36fa6f6af5482710e1`
-- **Firma:** Debug (`CN=Android Debug, O=Android, C=US`, esquema APK Signature Scheme v2, SHA-256 cert `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`) — **NO es una firma Release de distribución.** *(Idéntica a la de `v0.1`, `v0.1.1`, `v0.1.1.1` y `v0.1.1.2`: permite actualizar encima sin desinstalar y conservando datos de Room mediante `MIGRATION_1_2`.)*
+- **Versión pública / interna actual:** `0.2.1` / `0.2.1.0.0.2026`
+- **versionCode:** `6`
+- **Archivo generado localmente:** `dist/ResearchHub-v0.2.1-debug.apk` (copia verificada de `app/build/outputs/apk/debug/app-debug.apk`)
+- **Tamaño exacto:** `22395902` bytes (`21.36 MiB` / `22.4 MB` aprox.)
+- **SHA-256:** `48d28371492296e6d12eeaca1b765f2b49e0a7d5e5f6904c3819565f2c6eeebf`
+- **Firma:** Debug (`CN=Android Debug, O=Android, C=US`, esquema APK Signature Scheme v2, SHA-256 cert `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`) — **NO es una firma Release de distribución.** *(Idéntica a la de `v0.1`, `v0.1.1`, `v0.1.1.1`, `v0.1.1.2` y `v0.1.2`: permite actualizar encima sin desinstalar y conservando datos de Room.)*
 - **Estado de publicación en GitHub:** **No publicado desde este entorno** (sin `.git`, sin CLI `gh` y sin credenciales/secrets configurados).
 - **Nota sobre respaldos en `dist/`:** `dist/` contiene los artefactos locales compilados en esta sesión (excluido de Git vía `.gitignore`).
 

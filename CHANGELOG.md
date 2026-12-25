@@ -2,6 +2,25 @@
 
 Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año`
 
+## [0.2.1.0.0.2026] — Versión pública `0.2.1` (versionCode `6`)
+
+### Mejorado (Auditoría y reparación estructural del extractor)
+- **Preservación de `<header>` con título propio del artículo (`ContentContainerSelector`):** `isArticleHeader()` distingue encabezados internos de artículo (`main`, `article`, `.md-content__inner`, `#title-block-header`, `.quarto-title`, etc. con `h1`/`h2.title`/`.quarto-title`) frente a banners/cabeceras globales de sitio (`role="banner"`, `site-header`, `navbar`, `masthead`), recuperando el `<h1>` de páginas académicas Quarto/Pandoc como RWTH Aachen.
+- **Nuevos contenedores institucionales (`ContentContainerSelector`):** añadidas reglas para `#body-section`, `#main-content` y `.usa-layout-docs__main` antes del respaldo `body`, evitando arrastre de cabeceras/menús/pies globales en portales como NIST CSRC.
+- **Eliminación de doble conteo al limpiar DOM (`ContentContainerSelector`):** comprobación `el.parent() == null` antes de eliminar y contabilizar nodos anidados.
+- **Diagnóstico de secciones vacías y limpieza de encabezados (`StructuredContentParser`):** evaluación de `checkEmptyPreviousHeading()` antes de sustituir `lastHeadingText` (detecta secciones vacías intermedias además de la final) y eliminación de marcadores decorativos `[edit]`, `¶` y `#` al final de encabezados.
+- **Ampliación de recolección de enlaces y citas internas (`StructuredContentParser`):** soporte para `p`, `li`, `dd`, `dt`, `blockquote`, entradas bibliográficas `div`/`li` (`#ref-*`, `#bib-*`, `.csl-entry`), `td`, `th`, `figcaption`, tablas de sintaxis, `.t-example` y enlaces directos en `div`; diferenciación explícita de `LinkKind` (`EXTERNAL`, `INTERNAL_REFERENCE`, `INTERNAL_SECTION`, `NAVIGATION`), resolución del texto destino de citas `#ref-*` / `#cite*` / `#bib*` / `#fn*` / `#note*`, filtro de anclas decorativas (`¶`, `#`, `.headerlink`) y etiquetas de 1 carácter permitidas en citas internas.
+- **Auditoría de imágenes y truncamientos explícitos (`StructuredContentParser`, `UrlExtractor`):** imágenes sin `alt` registradas como `UNPROCESSABLE` (`images.missing_alt`, conservando URL/sección); detección real de truncamiento de descarga (`readLimitedBytes()` sondea un byte adicional), más registros `TruncationInfo` y banderas para `LINKS`, `IMAGES`, `TEXT`, `DOWNLOAD_BYTES` y tope de auditoría (`MAX_AUDIT_ENTRIES = 120` + `omittedAuditEntriesCount`).
+- **Diagnóstico de 6 niveles y compatibilidad legada (`ExtractionDiagnostics`, `DocumentFormatter`, `ResearchDetailScreen`):** distinción explícita entre (1) página accesible, (2) fuente identificada, (3) contenido extraído, (4) elementos conservados/descartados/no procesables, (5) integridad (`FALLIDA`, `PARCIAL`, `INDETERMINADA`, `COMPLETA_ESTRUCTURALMENTE`) y (6) verificación factual (`NO_VERIFICADA`). Panel expandible **`Ver auditoría por elemento (N)`** en `DiagnosticsSummaryPanel` y separación de enlaces externos vs. citas internas resueltas en Markdown. Sin migración de Room (todos los campos nuevos tienen valores por defecto en Moshi).
+
+### Pruebas y regresiones con instantáneas reales
+- Añadida suite `ExtractionAudit021Test` (9 pruebas) con **3 instantáneas HTML reales** en `app/src/test/resources/regressions/` (`rwth_intro.html`, `nist_pqc.html`, `owasp_pqc.html`). Total de pruebas JVM: **38/38 aprobadas** (0 fallos, 0 errores, 0 omitidas).
+
+### Limitaciones y alcance respetado
+- `https://en.cppreference.com/w/cpp/language/while` continúa devolviendo `HTTP 403` desde este entorno; permanece pendiente de captura HTML real desde el dispositivo.
+- En el snapshot real de NIST CSRC, la sección `Federal Register Notices` (`<table class="table table-condensed">` y sus dos `<ul>`) está comentada en el HTML fuente (`<!-- ... -->`, líneas 518–592), por lo que fuera de comentarios no existen tablas ni listas en `#body-section`.
+- No se inició ninguna fase posterior (`0.2.2`, `0.2.3`, `0.2.3.1–0.2.3.6`), ni se añadieron dependencias nuevas, ni se modificó `applicationId`/`signingConfigs`.
+
 ## [0.1.2.0.0.2026] — Versión pública `0.1.2` (versionCode `5`)
 
 ### Añadido
