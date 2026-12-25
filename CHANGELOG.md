@@ -2,6 +2,13 @@
 
 Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año`
 
+## [0.3.0.0.1.0.2026] — Versión pública `0.3.0.0.1` (versionCode `13`)
+
+### Limpieza histórica y mantenimiento (Auditoría `0.3.0.0.1`)
+- **Residuos eliminados de forma segura:** caché Python `.github/scripts/__pycache__/extract_release_meta.cpython-311.pyc` (reglas añadidas en `.gitignore`), colores plantilla sin uso (`app/src/main/res/values/colors.xml`), test plantilla vacío (`ExampleUnitTest.kt`), modelo muerto `GitHubRepoResponse` y métodos sin uso de escritura/cifrado en `SecureTokenStore.kt`.
+- **Compatibilidad preservada:** se mantienen intactos todos los APK históricos (`v0.1`, `v0.2.1.4.1`, `v0.3`), sus SHA-256, `MIGRATION_1_2` de Room, formato `.rhub`, firma Debug V2 y limpieza silenciosa de tokens heredados (`SecureTokenStore.hasToken()`/`clearToken()`).
+- **Pruebas:** **80/80 pruebas JVM/Robolectric aprobadas** (0 fallos, 0 errores). Auditoría completa en [docs/HISTORICAL_CLEANUP_AUDIT_0.3.0.0.1.md](docs/HISTORICAL_CLEANUP_AUDIT_0.3.0.0.1.md).
+
 ## [0.3.0.0.0.2026] — Versión pública `0.3` (versionCode `12`)
 
 ### Seguridad (Roadmap `0.3` — Endurecimiento integral)

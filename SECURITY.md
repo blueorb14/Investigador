@@ -19,7 +19,7 @@ Para reportar una vulnerabilidad sin exponer detalles públicamente:
 - Capturas o archivos `.rhub` que contengan datos confidenciales.
 
 ## Versiones con soporte
-- Se prioriza la versión actual **`0.3`** (`0.3.0.0.0.2026`, `versionCode = 12`).
+- Se prioriza la versión actual **`0.3.0.0.1`** (`0.3.0.0.1.0.2026`, `versionCode = 13`).
 
 ## Aspectos de seguridad y controles vigentes en `0.3`
 - **Actualizador sin tokens personales (`0.2.1.4.1`):** no solicita, almacena ni incrusta PATs/credenciales de GitHub. Cualquier token heredado de versiones anteriores se elimina silenciosamente al iniciar.

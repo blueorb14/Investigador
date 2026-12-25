@@ -4,13 +4,6 @@ import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 
 @JsonClass(generateAdapter = true)
-data class GitHubRepoResponse(
-    @Json(name = "full_name") val fullName: String,
-    @Json(name = "private") val isPrivate: Boolean,
-    @Json(name = "html_url") val htmlUrl: String
-)
-
-@JsonClass(generateAdapter = true)
 data class GitHubReleaseAsset(
     @Json(name = "id") val id: Long? = null,
     @Json(name = "name") val name: String,

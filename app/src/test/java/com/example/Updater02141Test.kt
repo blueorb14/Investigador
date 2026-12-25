@@ -173,6 +173,9 @@ class Updater02141Test {
         assertTrue(VersionComparator.isNewer("0.2.1.4.1.0.2026", "0.2.1.4.0.2026"))
         assertFalse(VersionComparator.isNewer("0.2.1.4.0.2026", "0.2.1.4.1.0.2026"))
         assertTrue(VersionComparator.isNewer("0.3.0.0.0.2026", "0.2.1.4.1.0.2026"))
+        assertTrue(VersionComparator.isNewer("0.3.0.0.1.0.2026", "0.3.0.0.0.2026"))
+        assertFalse(VersionComparator.isNewer("0.3.0.0.0.2026", "0.3.0.0.1.0.2026"))
+        assertEquals("0.3.0.0.1", VersionComparator.displayVersionLabel("0.3.0.0.1.0.2026"))
     }
 
     // 3. Sin conexión a internet
@@ -521,5 +524,24 @@ class Updater02141Test {
         } finally {
             db.close()
         }
+    }
+
+    // 16. Limpieza silenciosa de credenciales heredadas (<= 0.2.1.4)
+    @Test
+    fun `16 - legacy token cleaner removes stored token prefs safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences(
+            com.example.updater.SecureTokenStore.PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
+        prefs.edit()
+            .putString("token_iv", "legacy_iv_placeholder")
+            .putString("token_ciphertext", "legacy_cipher_placeholder")
+            .commit()
+
+        val cleaner = com.example.updater.SecureTokenStore(context)
+        assertTrue(cleaner.hasToken())
+        cleaner.clearToken()
+        assertFalse(cleaner.hasToken())
     }
 }

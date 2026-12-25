@@ -3,14 +3,14 @@
 - **Repositorio objetivo:** `https://github.com/blueorb14/Investigador` *(visibilidad verificable en GitHub; no accesible sin autenticar desde este entorno)*
 - **Ruta directa a Releases:** `https://github.com/blueorb14/Investigador/releases`
 - **Paquete (`applicationId`):** `com.aistudio.researchhub.bhxkrn`
-- **Versión pública / interna actual:** `0.3` / `0.3.0.0.0.2026`
-- **versionCode:** `12`
-- **Archivo generado localmente:** `dist/ResearchHub-v0.3-debug.apk` (copia verificada de `app/build/outputs/apk/debug/app-debug.apk`)
-- **Tamaño exacto:** `22511135` bytes (`21.47 MiB` aprox.)
-- **SHA-256:** `0e633ce2fff45d9e293a9259c24b90bd8c2c7978d3e064d4f5a4282827d175e6`
-- **Firma:** Debug (`CN=Android Debug, O=Android, C=US`, esquema APK Signature Scheme v2, SHA-256 cert `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`) — **NO es una firma Release de distribución.** *(Idéntica a la de `v0.1`–`v0.2.1.4.1`: permite actualizar encima sin desinstalar y conservando datos de Room.)*
+- **Versión pública / interna actual:** `0.3.0.0.1` / `0.3.0.0.1.0.2026`
+- **versionCode:** `13`
+- **Archivo generado localmente:** `dist/ResearchHub-v0.3.0.0.1-debug.apk` (copia verificada de `app/build/outputs/apk/debug/app-debug.apk`)
+- **Tamaño exacto:** `22494491` bytes (`21.45 MiB` aprox.)
+- **SHA-256:** `ac4114369b5f41a227a29a3c312ffbb7a318781c6b69f6455a284ce016fd9b8a`
+- **Firma:** Debug (`CN=Android Debug, O=Android, C=US`, esquema APK Signature Scheme v2, SHA-256 cert `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`) — **NO es una firma Release de distribución.** *(Idéntica a la de `v0.1`–`v0.3`: permite actualizar encima sin desinstalar y conservando datos de Room.)*
 - **Estado de publicación en GitHub:** **No publicado desde este entorno** (sin `.git`, sin CLI `gh` y sin credenciales/secrets configurados).
-- **Artefactos locales verificados en esta sesión:** `dist/ResearchHub-v0.2.1.4.1-debug.apk` y `dist/ResearchHub-v0.3-debug.apk` (excluidos de Git vía `.gitignore`).
+- **APKs locales preservados (excluidos de Git vía `.gitignore`):** `.build-outputs/app-debug.apk` (`v0.1`, `vc1`), `dist/ResearchHub-v0.2.1.4.1-debug.apk` (`vc11`), `dist/ResearchHub-v0.3-debug.apk` (`vc12`) y `dist/ResearchHub-v0.3.0.0.1-debug.apk` (`vc13`).
 
 ---
 

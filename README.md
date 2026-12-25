@@ -16,14 +16,14 @@ Aplicación Android nativa (**Kotlin + Jetpack Compose + Material 3 + Room**) or
 - **Propietario:** `blueorb14`
 - **Repositorio:** [`blueorb14/Investigador`](https://github.com/blueorb14/Investigador) *(la visibilidad depende de la configuración actual en GitHub; consulta el estado de publicación)*
 - **Releases:** [`github.com/blueorb14/Investigador/releases`](https://github.com/blueorb14/Investigador/releases)
-- **Versión pública:** `0.3`
-- **Versión completa:** `0.3.0.0.0.2026`
-- **versionCode:** `12`
+- **Versión pública:** `0.3.0.0.1`
+- **Versión completa:** `0.3.0.0.1.0.2026`
+- **versionCode:** `13`
 - **applicationId:** `com.aistudio.researchhub.bhxkrn`
 - **Idioma de interfaz:** Español
 - **Dispositivo objetivo:** Motorola Moto G52 (Android 13, ARM64, Snapdragon 680, 6 GB RAM)
 - **SDK:** `minSdk 24` / `targetSdk 37` / `compileSdk 37`
-- **Etapa actual de desarrollo:** **`0.3` — Seguridad** *(con `0.2.1.4.1` integrado y verificado en pruebas JVM; `0.2.2` no iniciada)*
+- **Etapa actual de desarrollo:** **`0.3.0.0.1` — Auditoría histórica y limpieza de residuos** *(sobre `0.3` Seguridad; `0.2.2` no iniciada)*
 
 ---
 
@@ -41,6 +41,7 @@ Aplicación Android nativa (**Kotlin + Jetpack Compose + Material 3 + Room**) or
 | **Implementada** | Exportación, importación y compartido | Exportación `.md` y `.rhub` (Storage Access Framework sin permisos de almacenamiento), portapapeles, Android Sharesheet (`FileProvider`) e importación `.rhub`, `.md`, `.json` y `.txt`. |
 | **Implementada (validación E2E pendiente en repo público)** | Actualizador automático integrado (`0.2.1.4.1`) | Consulta pública HTTPS a GitHub Releases sin solicitar ni incrustar tokens ni configuración manual, comprobación periódica cada 24 h con aviso descartable, descarga con progreso/reanudación (`Range`), validación de tamaño, SHA-256, `applicationId`, `versionCode` y certificado, e invocación del instalador nativo con confirmación del usuario. La prueba real extremo a extremo requiere que el repositorio sea público y se valide en un Moto G52. |
 | **Implementada** | Endurecimiento de seguridad (`0.3`) | Protección SSRF (`NetworkSecurityGuard`: `SafeDns` y `SafeRedirectInterceptor`), bloqueo de loopback/RFC 1918/link-local/metadatos/IPv4-mapped IPv6 y credenciales embebidas, lectura acotada en `TextImportManager`, anulación de `localPath` arbitrarios en `.rhub`, confinamiento canónico de imágenes, validación de esquemas HTTP/HTTPS en `ShareHelper`, `network_security_config.xml` HTTPS obligatorio para dominios GitHub y workflow CI con permisos mínimos por job. |
+| **Implementada** | Auditoría histórica y limpieza (`0.3.0.0.1`) | Eliminación segura de residuos confirmados (`__pycache__`, `colors.xml` plantilla, `ExampleUnitTest.kt`, `GitHubRepoResponse` y métodos muertos de escritura/cifrado en `SecureTokenStore.kt`), preservando íntegros todos los APK históricos, migraciones Room, formato `.rhub` y la limpieza silenciosa de tokens heredados. |
 | **Pendiente** | Fase `0.2.2` y validación física | `0.2.2` no iniciada. La validación física en Moto G52, el escaneo del historial Git y la captura HTML real de `cppreference` continúan pendientes. |
 
 ---
@@ -128,4 +129,4 @@ Por defecto, hacer público un repositorio en GitHub permite leer e inspeccionar
 - Informes históricos, correctivos y de seguridad:
   - [0.1](docs/IMPLEMENTATION_REPORT_0.1.md) · [0.1.1](docs/IMPLEMENTATION_REPORT_0.1.1.md) · [0.1.1.1](docs/IMPLEMENTATION_REPORT_0.1.1.1.md) · [0.1.1.2](docs/IMPLEMENTATION_REPORT_0.1.1.2.md) · [0.1.2](docs/IMPLEMENTATION_REPORT_0.1.2.md)
   - [0.2.1](docs/IMPLEMENTATION_REPORT_0.2.1.md) · [0.2.1.1](docs/IMPLEMENTATION_REPORT_0.2.1.1.md) · [0.2.1.2](docs/IMPLEMENTATION_REPORT_0.2.1.2.md) · [0.2.1.3](docs/IMPLEMENTATION_REPORT_0.2.1.3.md) · [0.2.1.4](docs/IMPLEMENTATION_REPORT_0.2.1.4.md) · [0.2.1.4.1](docs/IMPLEMENTATION_REPORT_0.2.1.4.1.md)
-  - [0.3 — Auditoría de seguridad](docs/SECURITY_AUDIT_0.3.md)
+  - [0.3 — Auditoría de seguridad](docs/SECURITY_AUDIT_0.3.md) · [0.3.0.0.1 — Limpieza histórica](docs/HISTORICAL_CLEANUP_AUDIT_0.3.0.0.1.md) · [Informe 0.3.0.0.1](docs/IMPLEMENTATION_REPORT_0.3.0.0.1.md)
