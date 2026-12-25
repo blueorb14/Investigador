@@ -11,7 +11,8 @@ Aplicación Android nativa (**Kotlin + Jetpack Compose + Material 3 + Room**) de
 - **Repositorio público:** [`blueorb14/Investigador`](https://github.com/blueorb14/Investigador)
 - **Releases:** [`github.com/blueorb14/Investigador/releases`](https://github.com/blueorb14/Investigador/releases)
 - **Versión actual de la aplicación:** `0.3.0.0.1` (`0.3.0.0.1.0.2026`, `versionCode = 13`)
-- **Etapa documental actual:** `0.3.0.0.2` *(sin cambios de código ni nueva publicación de APK)*
+- **Última Release BETA publicada:** [`v0.3.0.0.1.0.2026-vc13-9ea17c3`](https://github.com/blueorb14/Investigador/releases/tag/v0.3.0.0.1.0.2026-vc13-9ea17c3) *(commit `9ea17c3`, CI run [`51862849809`](https://github.com/blueorb14/Investigador/actions/runs/51862849809), `prerelease: true`, `make_latest: false`)*
+- **Cierre documental:** revisión `0.3.0.0.2` *(este ajuste modifica únicamente documentación)*
 - **applicationId:** `com.aistudio.researchhub.bhxkrn`
 - **Idioma de la interfaz:** Español
 
@@ -41,11 +42,11 @@ Aplicación Android nativa (**Kotlin + Jetpack Compose + Material 3 + Room**) de
 | Estado | Funcionalidad | Alcance y límites actuales |
 | --- | --- | --- |
 | **Implementada y verificada (JVM/local)** | Base de datos Room v2 | CRUD local y migración explícita no destructiva `MIGRATION_1_2` (`extraction_diagnostics_json`), sin `fallbackToDestructiveMigration()`. |
-| **Implementada y verificada (JVM/local)** | Formato `.rhub` (ZIP v1.0) | Exportación/importación con validación Zip Slip, anulación de `localPath` externos, límites de `128` entradas y `25 MB` descomprimidos. |
+| **Implementada y verificada (JVM/local)** | Formato `.rhub` (ZIP v1.0) | Exportación/importación con validación Zip Slip, anulación de `localPath` externos, degradación/normalización coherente de imágenes omitidas o heredadas, límites de `128` entradas, `25 MB` descomprimidos y `12 MB` de imágenes (`3 MB`/imagen). |
 | **Implementada y verificada (JVM/local)** | Controles de red y SSRF (`NetworkSecurityGuard`) | `SafeDns` y `SafeRedirectInterceptor` activos en `UrlExtractor` e `ImageAssetManager` (`allowLocalAddressesForTesting = false` por defecto); bloquean loopback, RFC 1918, CGNAT, link-local/metadatos (`169.254.169.254`), IPv6 ULA y credenciales embebidas. |
 | **Implementada, pendiente de validación en dispositivo** | Interfaz Jetpack Compose y navegación | 5 secciones (`Inicio`, `Nueva`, `Historial`, `Biblioteca`, `Ajustes`) y vista documental en 5 apartados. Pendiente de verificación visual y táctil en un dispositivo Android físico. |
 | **Implementada, pendiente de validación en dispositivo** | Extractor web, imágenes, tablas y código | `MAX_LINKS = 25`, `MAX_IMAGES = 15` (`3 MB`/imagen, `12 MB`/investigación), `MAX_TABLE_ROWS = 200` e importación `.md`/`.json`/`.txt`/`.rhub` (`≤ 5 MB`). Cobertura con fixtures y snapshots HTML; pendiente de validación física y de captura real de `cppreference` (`HTTP 403` en entorno aislado). |
-| **Experimental** | Actualizador integrado (canal BETA) | Configurado para descubrir compilaciones `prerelease: true` (`AppInfo.IS_BETA_CHANNEL = true`) etiquetadas como `(beta)`, ignorar borradores (`draft`) y verificar tamaño, SHA-256, `applicationId`, `versionCode` y certificado. Pendiente de validación extremo a extremo en un dispositivo Android físico. |
+| **Experimental** | Actualizador integrado (canal BETA) | Configurado para descubrir compilaciones `prerelease: true` (`AppInfo.IS_BETA_CHANNEL = true`) etiquetadas como `(beta)`, ignorar borradores (`draft`), acotar lecturas en streaming (`4 MB` JSON Releases, `64 KB` `.sha256`, `150 MB` APK) y verificar tamaño, SHA-256, `applicationId`, `versionCode` y certificado. Pendiente de validación extremo a extremo en un dispositivo Android físico. |
 | **No implementada actualmente** | Fase `0.2.2`, PDF/OCR/SPAs JS y sincronización en la nube | No forman parte del alcance actual; la aplicación guarda los datos localmente. |
 
 ---
@@ -140,7 +141,7 @@ gradlew.bat :app:assembleDebug --console=plain
 
 ## Estructura y documentación técnica relacionada
 
-La aplicación sigue una separación por paquetes bajo `app/src/main/java/com/example/` (`model`, `data`, `engine`, `io`, `updater`, `ui`) con **13 suites** de pruebas JVM/Robolectric en `app/src/test/`. El desglose completo de directorios, clases, responsabilidades, seguridad de red, actualizador y relación entre capas se encuentra en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
+La aplicación sigue una separación por paquetes bajo `app/src/main/java/com/example/` (`model`, `data`, `engine`, `io`, `updater`, `ui`) con **13 suites** (**89 pruebas `@Test`**) JVM/Robolectric en `app/src/test/` (también superadas en CI en el run [`51862849809`](https://github.com/blueorb14/Investigador/actions/runs/51862849809)). El desglose completo de directorios, clases, responsabilidades, seguridad de red, actualizador y relación entre capas se encuentra en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 
 - **Arquitectura del código:** [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)
 - **Pipeline CI/CD y firma:** [docs/CI_CD_GITHUB_ACTIONS.md](docs/CI_CD_GITHUB_ACTIONS.md)
@@ -168,4 +169,4 @@ Al ser un repositorio público en GitHub sin licencia explícita, cualquier pers
 
 ## English summary
 
-**Research Hub** (`blueorb14/Investigador`, public repository, **BETA**, app version `0.3.0.0.1` / `versionCode 13`, documentation revision `0.3.0.0.2`) is a local-first native Android app built with Kotlin, Jetpack Compose, Material 3, and Room. It organizes research notes, extracts structured content from static web pages with SSRF protections, packages investigations in `.rhub` (ZIP v1.0), and checks public GitHub Releases for beta updates without personal tokens. Extracting a web page does **not** verify factual accuracy. Research Hub does not currently integrate analytics, telemetry, crash-tracking, or advertising SDKs, nor AI generation/summarization features (subject to future evolution). Builds currently use a Debug certificate and `REQUEST_INSTALL_PACKAGES`, so distribution is via GitHub Releases rather than Google Play. No `LICENSE` file is defined yet.
+**Research Hub** (`blueorb14/Investigador`, public repository, **BETA**, app version `0.3.0.0.1` / `versionCode 13`, latest BETA release `v0.3.0.0.1.0.2026-vc13-9ea17c3`, 89 JVM/Robolectric tests passing in CI run `51862849809`) is a local-first native Android app built with Kotlin, Jetpack Compose, Material 3, and Room. It organizes research notes, extracts structured content from static web pages with SSRF protections, packages investigations in `.rhub` (ZIP v1.0), and checks public GitHub Releases for beta updates without personal tokens. Extracting a web page does **not** verify factual accuracy. Research Hub does not currently integrate analytics, telemetry, crash-tracking, or advertising SDKs, nor AI generation/summarization features (subject to future evolution). Builds currently use a Debug certificate and `REQUEST_INSTALL_PACKAGES`, so distribution is via GitHub Releases rather than Google Play. No `LICENSE` file is defined yet.

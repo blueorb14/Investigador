@@ -17,9 +17,9 @@ automatiza la verificación mediante pruebas unitarias/Robolectric, la restaurac
 ## 2. Disparadores del workflow
 
 El workflow se ejecuta en:
-- **`push` a la rama `main`**.
+- **`push` a la rama `main`** *(sin filtro `paths-ignore`: un push que modifique únicamente documentación también dispara pruebas, compilación y publicación de una nueva pre-release con el SHA de ese commit)*.
 - **`push` de etiquetas `v*`**.
-- **Ejecución manual (`workflow_dispatch`)** con el parámetro opcional `skip_existing_check` (por defecto `"true"` para evitar sobrescribir tags o Releases existentes).
+- **Ejecución manual (`workflow_dispatch`)** con el parámetro opcional `skip_existing_check` (por defecto `"true"` para evitar sobrescribir tags o Releases existentes; si se establece en `"false"`, omite la comprobación).
 
 Se define control de concurrencia por referencia (`group: research-hub-release-${{ github.ref }}`, `cancel-in-progress: false`) para no interrumpir una publicación en curso.
 
@@ -69,7 +69,7 @@ Si el secret de firma falta, **el workflow se detiene explícitamente** y no gen
 `app/build.gradle.kts` declara también `signingConfigs.release`, que lee `KEYSTORE_PATH` (o `${rootDir}/my-upload-key.jks`), `STORE_PASSWORD` y `KEY_PASSWORD`. Pasar de Debug a una clave Release distinta impedirá actualizar encima de instalaciones Debug: habrá que exportar investigaciones a `.rhub`, desinstalar, instalar la nueva build e importar el respaldo.
 
 ### Permiso general en GitHub
-En **Settings → Actions → General → Workflow permissions**, el repositorio debe permitir escritura para que el job `test-build-release` pueda publicar Releases y etiquetas.
+En **Settings → Actions → General → Workflow permissions**, el repositorio debe permitir permisos de lectura y escritura para que `GITHUB_TOKEN` obtenga el permiso `contents: write` declarado en el job `test-build-release` y pueda publicar Releases y etiquetas.
 
 ---
 
@@ -129,8 +129,11 @@ Parámetros configurados en `softprops/action-gh-release`:
 - Además se guarda un Artifact de GitHub Actions (APK, `.sha256`, `build-metadata.json` y notas) durante 30 días.
 
 ### Estado verificable del repositorio remoto
-- Mediante `git ls-remote` sobre el repositorio público se confirma que `main` apunta a `4f92e9d99fba3d9168ccc6c0aa4e2a5a93016385` y existen etiquetas históricas publicadas desde `v0.1` hasta `v0.3.0.0.1.0.2026-vc13-4f92e9d` (incluyendo `v0.1.1.2`, `v0.1.2`, `v0.2.1`, `v0.2.1.1`, `v0.2.1.4`, `v0.3` y `v0.3.0.0.1`).
-- **Pendiente de verificación en este entorno:** no hay acceso a la API autenticada de Actions ni a `gh` CLI desde aquí para inspeccionar el log/estado exacto de cada ejecución remota ni confirmar en vivo una ejecución posterior al fijado de SHAs y al cambio `make_latest: false`. Verifica los estados en [Actions](https://github.com/blueorb14/Investigador/actions) y [Releases](https://github.com/blueorb14/Investigador/releases).
+- **Rama `main` (`git ls-remote`):** `9ea17c34718170ea57e157280cf5da98e9960efc`.
+- **Etiquetas publicadas (`git ls-remote --tags`):** desde `v0.1` hasta `v0.3.0.0.1.0.2026-vc13-9ea17c3` (incluyendo `v0.1.1.2.0.2026-vc4-a795aff`, `v0.1.2.0.0.2026-vc5-94b5299`, `v0.2.1.0.0.2026-vc6-05ecf84`, `v0.2.1.1.0.2026-vc7-5a97a01`, `v0.2.1.4.0.2026-vc10-a2bf448`, `v0.2.1.4.0.2026-vc10-f98b0f2`, `v0.3.0.0.0.2026-vc12-7771384`, `v0.3.0.0.1.0.2026-vc13-0869293`, `v0.3.0.0.1.0.2026-vc13-4f92e9d` y `v0.3.0.0.1.0.2026-vc13-9ea17c3`).
+- **Última ejecución CI confirmada (API pública de GitHub Actions):** run [`51862849809`](https://github.com/blueorb14/Investigador/actions/runs/51862849809) sobre `9ea17c3` (`event: push`, `status: completed`, `conclusion: success`, `2026-12-25T23:15:35Z`), ya con las 5 acciones fijadas por SHA y `make_latest: false`.
+- **Última Release BETA confirmada (API pública de Releases):** [`v0.3.0.0.1.0.2026-vc13-9ea17c3`](https://github.com/blueorb14/Investigador/releases/tag/v0.3.0.0.1.0.2026-vc13-9ea17c3) (`prerelease: true`, `draft: false`, publicada `2026-12-25T23:17:27Z`, adjuntos APK, `.sha256` y `build-metadata.json`). El `build-metadata.json` publicado registra `89/89` pruebas superadas (`0` fallos, `0` errores, `0` omitidas) y certificado SHA-256 `19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`. El endpoint `/releases/latest` devuelve HTTP `404`, confirmando que ninguna pre-release está marcada como estable.
+- **Pendiente de verificación:** los logs internos completos del runner, la ejecución de `gradlew.bat` en Windows real, la validación extremo a extremo del actualizador en dispositivo Android físico y las pruebas visuales/táctiles en hardware real no se han verificado desde este entorno.
 
 ---
 
