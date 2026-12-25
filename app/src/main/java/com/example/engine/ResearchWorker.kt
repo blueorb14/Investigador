@@ -7,9 +7,11 @@ import androidx.work.workDataOf
 import com.example.data.ResearchDatabase
 import com.example.data.ResearchRepository
 import com.example.io.DocumentFormatter
+import com.example.model.ImageDownloadStatus
 import com.example.model.ResearchStatus
 import com.example.model.SourceExtractionStatus
 import com.example.model.VerificationStatus
+import java.io.File
 
 /**
  * Worker persistente (WorkManager) para completar extracciones de URL
@@ -50,6 +52,28 @@ class ResearchWorker(
             return Result.success()
         }
 
+        val rawDiagnostics = extraction.diagnostics
+        val finalDiagnostics = if (
+            extraction.status == SourceExtractionStatus.EXTRACTED &&
+            rawDiagnostics != null &&
+            rawDiagnostics.extractedImages.isNotEmpty()
+        ) {
+            setProgressAsync(workDataOf(KEY_PROGRESS to 90, KEY_STEP_LABEL to "Descargando imágenes locales…"))
+            val imageManager = ImageAssetManager(File(applicationContext.filesDir, ImageAssetManager.RHUB_IMAGES_DIR_NAME))
+            val downloadedImages = imageManager.downloadImagesForResearch(
+                researchId = researchId,
+                images = rawDiagnostics.extractedImages,
+                refererUrl = extraction.finalUrl ?: targetSource.originalUrl
+            )
+            rawDiagnostics.copy(
+                extractedImages = downloadedImages,
+                imagesDownloadedCount = downloadedImages.count { it.downloadStatus == ImageDownloadStatus.DOWNLOADED },
+                imagesFailedCount = downloadedImages.count { it.downloadStatus == ImageDownloadStatus.FAILED }
+            )
+        } else {
+            rawDiagnostics
+        }
+
         val updatedSource = targetSource.copy(
             finalUrl = extraction.finalUrl,
             title = extraction.title,
@@ -64,7 +88,7 @@ class ResearchWorker(
             },
             errorDetail = extraction.errorDetail,
             contentMimeType = extraction.contentMimeType,
-            diagnostics = extraction.diagnostics
+            diagnostics = finalDiagnostics
         )
 
         val isSuccess = extraction.status == SourceExtractionStatus.EXTRACTED

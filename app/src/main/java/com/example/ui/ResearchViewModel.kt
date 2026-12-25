@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.AppInfo
 import com.example.data.ResearchDatabase
 import com.example.data.ResearchRepository
+import com.example.engine.ImageAssetManager
 import com.example.engine.UrlExtractor
 import com.example.engine.UrlValidationResult
 import com.example.engine.UrlValidator
@@ -14,6 +15,7 @@ import com.example.io.DocumentFormatter
 import com.example.io.RhubFormatManager
 import com.example.io.ShareHelper
 import com.example.io.TextImportManager
+import com.example.model.ImageDownloadStatus
 import com.example.model.ResearchRecord
 import com.example.model.ResearchStatus
 import com.example.model.SourceExtractionStatus
@@ -77,6 +79,8 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     private val updateClient = GitHubUpdateClient(
         installedCertSha256 = installedCertSha256
     )
+    private val imagesRootDir = File(application.filesDir, ImageAssetManager.RHUB_IMAGES_DIR_NAME)
+    private val imageAssetManager = ImageAssetManager(imagesRootDir)
     private val apkDownloader = ApkUpdateDownloader(
         updatesDir = File(application.cacheDir, "updates")
     )
@@ -87,6 +91,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch(Dispatchers.IO) {
             apkDownloader.cleanupOldUpdates()
+            imageAssetManager.cleanupTempFiles()
         }
     }
 
@@ -200,6 +205,36 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
 
+                val rawDiagnostics = result.diagnostics
+                val finalDiagnostics = if (
+                    result.status == SourceExtractionStatus.EXTRACTED &&
+                    rawDiagnostics != null &&
+                    rawDiagnostics.extractedImages.isNotEmpty()
+                ) {
+                    _activeTask.update { prev ->
+                        if (prev?.researchId == researchId) {
+                            prev.copy(
+                                progressPercent = 90,
+                                stepLabel = "Descargando y validando imágenes (${rawDiagnostics.extractedImages.size})…"
+                            )
+                        } else {
+                            prev
+                        }
+                    }
+                    val downloadedImages = imageAssetManager.downloadImagesForResearch(
+                        researchId = researchId,
+                        images = rawDiagnostics.extractedImages,
+                        refererUrl = result.finalUrl ?: firstSource.originalUrl
+                    )
+                    rawDiagnostics.copy(
+                        extractedImages = downloadedImages,
+                        imagesDownloadedCount = downloadedImages.count { it.downloadStatus == ImageDownloadStatus.DOWNLOADED },
+                        imagesFailedCount = downloadedImages.count { it.downloadStatus == ImageDownloadStatus.FAILED }
+                    )
+                } else {
+                    rawDiagnostics
+                }
+
                 val latest = repository.getById(researchId) ?: return@launch
                 val updatedSource = firstSource.copy(
                     finalUrl = result.finalUrl,
@@ -215,7 +250,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                     },
                     errorDetail = result.errorDetail,
                     contentMimeType = result.contentMimeType,
-                    diagnostics = result.diagnostics
+                    diagnostics = finalDiagnostics
                 )
 
                 val newStatus = when (result.status) {
@@ -331,6 +366,9 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
         extractionJobs[id]?.cancel()
         viewModelScope.launch {
             repository.deleteById(id)
+            withContext(Dispatchers.IO) {
+                imageAssetManager.cleanupResearchImages(id)
+            }
             emitMessage("Investigación eliminada.")
             onDeleted()
         }
@@ -347,7 +385,12 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                         IllegalArgumentException("No se pudo abrir el archivo seleccionado.")
                     )
                 stream.use { input ->
-                    textImportManager.importByExtension(input, fileName, mime)
+                    textImportManager.importByExtension(
+                        inputStream = input,
+                        fileName = fileName,
+                        mimeType = mime,
+                        targetImagesDir = imagesRootDir
+                    )
                 }
             }
 

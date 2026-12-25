@@ -46,13 +46,78 @@ data class ExtractedLink(
     val resolvedTargetText: String? = null
 )
 
+enum class ImageDownloadStatus(val label: String) {
+    DETECTED("Detectada (sin descargar)"),
+    DOWNLOADED("Descargada localmente"),
+    FAILED("Error al descargar"),
+    UNSUPPORTED_FORMAT("Formato no compatible"),
+    SKIPPED_LIMIT("Omitida por límite")
+}
+
 @JsonClass(generateAdapter = true)
 data class ExtractedImage(
     val alt: String,
     val url: String,
+    val id: String = "",
+    val originalSrc: String? = null,
+    val caption: String? = null,
+    val title: String? = null,
+    val srcset: String? = null,
+    val sizes: String? = null,
+    val loading: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val sourceType: String = "img",
+    val isSvg: Boolean = false,
+    val isLazyLoaded: Boolean = false,
+    val sectionPath: String? = null,
+    val hasAltText: Boolean = true,
+    val mimeType: String? = null,
+    val byteSize: Long? = null,
+    val localPath: String? = null,
+    val downloadStatus: ImageDownloadStatus = ImageDownloadStatus.DETECTED,
+    val errorReason: String? = null
+)
+
+enum class TableSection {
+    THEAD,
+    TBODY,
+    TFOOT
+}
+
+enum class TableCellAlign {
+    START,
+    CENTER,
+    END
+}
+
+@JsonClass(generateAdapter = true)
+data class TableCellData(
+    val text: String,
+    val isHeader: Boolean = false,
+    val rowSpan: Int = 1,
+    val colSpan: Int = 1,
+    val align: TableCellAlign = TableCellAlign.START
+)
+
+@JsonClass(generateAdapter = true)
+data class TableRowData(
+    val section: TableSection = TableSection.TBODY,
+    val cells: List<TableCellData> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class StructuredTable(
+    val id: String = "",
     val caption: String? = null,
     val sectionPath: String? = null,
-    val hasAltText: Boolean = true
+    val columnCount: Int = 0,
+    val rowCount: Int = 0,
+    val hasHeader: Boolean = false,
+    val hasFooter: Boolean = false,
+    val isNested: Boolean = false,
+    val truncatedRows: Boolean = false,
+    val rows: List<TableRowData> = emptyList()
 )
 
 /**
@@ -106,7 +171,12 @@ data class ExtractionDiagnostics(
     val discardedLinksCount: Int = 0,
     val auditEntries: List<ElementAuditEntry> = emptyList(),
     val omittedAuditEntriesCount: Int = 0,
-    val truncations: List<TruncationInfo> = emptyList()
+    val truncations: List<TruncationInfo> = emptyList(),
+    // --- Estados reales de imágenes (0.2.1.2) ---
+    val imagesDownloadedCount: Int = 0,
+    val imagesFailedCount: Int = 0,
+    // --- Modelo estructurado de tablas sin pérdida (0.2.1.3) ---
+    val extractedTables: List<StructuredTable> = emptyList()
 ) {
     fun hasStructuredContent(): Boolean =
         headingsCount > 0 || paragraphsCount > 0 || listItemsCount > 0 ||

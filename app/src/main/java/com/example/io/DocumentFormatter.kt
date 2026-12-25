@@ -1,6 +1,7 @@
 package com.example.io
 
 import com.example.AppInfo
+import com.example.model.ImageDownloadStatus
 import com.example.model.LinkKind
 import com.example.model.ResearchRecord
 import com.example.model.ResearchSource
@@ -11,6 +12,8 @@ import java.util.Date
 import java.util.Locale
 
 object DocumentFormatter {
+
+    const val RHUB_IMAGE_SCHEME = "rhub-img:"
 
     fun formatDateTime(epochMillis: Long?): String {
         if (epochMillis == null || epochMillis <= 0L) return "No registrada"
@@ -93,8 +96,17 @@ object DocumentFormatter {
             if (diag.extractedImages.isNotEmpty()) {
                 appendLine("### Imágenes y descripciones detectadas (${diag.extractedImages.size})")
                 diag.extractedImages.forEach { img ->
-                    val desc = img.caption?.takeIf { it.isNotBlank() } ?: img.alt
-                    appendLine("- $desc — ${img.url}")
+                    val desc = img.caption?.takeIf { it.isNotBlank() }
+                        ?: img.alt.takeIf { it.isNotBlank() }
+                        ?: "Imagen sin descripción"
+                    val stateNote = when (img.downloadStatus) {
+                        ImageDownloadStatus.DOWNLOADED -> "Descargada localmente"
+                        ImageDownloadStatus.DETECTED -> "Detectada (sin descargar)"
+                        ImageDownloadStatus.UNSUPPORTED_FORMAT -> "Formato no compatible${img.errorReason?.let { ": $it" }.orEmpty()}"
+                        ImageDownloadStatus.SKIPPED_LIMIT -> "Omitida por límite${img.errorReason?.let { ": $it" }.orEmpty()}"
+                        ImageDownloadStatus.FAILED -> "Error al descargar${img.errorReason?.let { ": $it" }.orEmpty()}"
+                    }
+                    appendLine("- $desc — ${img.url} [$stateNote]")
                 }
                 if (diag.imagesTruncated && diag.omittedImagesCount > 0) {
                     appendLine("- *Nota:* se omitieron ${diag.omittedImagesCount} imagen(es) por el límite actual de extracción.")
@@ -193,7 +205,7 @@ object DocumentFormatter {
                     appendLine(
                         "- **4. Conservados / descartados / no procesables:** " +
                             "${diag.relevantLinksCount} enlaces (${diag.referenceLinksCount} citas internas) · " +
-                            "${diag.imagesWithAltCount} imágenes con descripción · " +
+                            "${diag.extractedImages.size} imágenes (${diag.imagesDownloadedCount} desc., ${diag.imagesFailedCount} err., ${diag.imagesWithAltCount} con desc.) · " +
                             "${diag.discardedElementsCount} elementos descartados · " +
                             "${diag.discardedLinksCount} enlaces filtrados · " +
                             "${diag.unprocessedElementsCount} no procesables"
@@ -236,8 +248,18 @@ object DocumentFormatter {
 
         appendLine("## 3. Desarrollo")
         appendLine()
+        val imageUrlById = record.sources
+            .flatMap { it.diagnostics?.extractedImages.orEmpty() }
+            .filter { it.id.isNotBlank() }
+            .associate { it.id to it.url }
+        fun resolveImageTokens(text: String): String =
+            Regex("""!\[([^\]]*)\]\(rhub-img:([a-zA-Z0-9_-]+)\)""").replace(text) { m ->
+                val url = imageUrlById[m.groupValues[2]]
+                if (url != null) "![${m.groupValues[1]}]($url)" else m.value
+            }
+
         if (record.development.isNotBlank()) {
-            appendLine(record.development)
+            appendLine(resolveImageTokens(record.development))
         } else {
             val extractedSources = record.sources.filter {
                 it.extractionStatus == SourceExtractionStatus.EXTRACTED && it.extractedContent.isNotBlank()
@@ -250,7 +272,7 @@ object DocumentFormatter {
                     appendLine()
                     appendLine("> Nota: texto extraído automáticamente; su veracidad no ha sido contrastada.")
                     appendLine()
-                    appendLine(source.extractedContent)
+                    appendLine(resolveImageTokens(source.extractedContent))
                     appendLine()
                 }
             }

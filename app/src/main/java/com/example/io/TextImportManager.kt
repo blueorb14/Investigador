@@ -8,6 +8,7 @@ import com.example.model.SourceInputType
 import com.example.model.VerificationStatus
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
+import java.io.File
 import java.io.InputStream
 import java.util.UUID
 
@@ -22,12 +23,13 @@ class TextImportManager(
     fun importByExtension(
         inputStream: InputStream,
         fileName: String,
-        mimeType: String?
+        mimeType: String?,
+        targetImagesDir: File? = null
     ): Result<ResearchRecord> {
         val lowerName = fileName.lowercase()
         return when {
             lowerName.endsWith(".rhub") || mimeType == "application/zip" ->
-                rhubFormatManager.importFromStream(inputStream, fileName)
+                rhubFormatManager.importFromStream(inputStream, fileName, targetImagesDir)
             lowerName.endsWith(".md") || lowerName.endsWith(".markdown") ->
                 importMarkdown(inputStream, fileName)
             lowerName.endsWith(".json") || mimeType == "application/json" ->

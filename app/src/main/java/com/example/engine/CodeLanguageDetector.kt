@@ -77,11 +77,26 @@ object CodeLanguageDetector {
         "postgres" to "sql",
         "mysql" to "sql",
         "c" to "c",
+        "c89" to "c",
+        "c99" to "c",
+        "c11" to "c",
+        "c17" to "c",
+        "c23" to "c",
         "cpp" to "cpp",
         "c++" to "cpp",
         "cxx" to "cpp",
         "cc" to "cpp",
         "hpp" to "cpp",
+        "cpp11" to "cpp",
+        "cpp14" to "cpp",
+        "cpp17" to "cpp",
+        "cpp20" to "cpp",
+        "cpp23" to "cpp",
+        "c++11" to "cpp",
+        "c++14" to "cpp",
+        "c++17" to "cpp",
+        "c++20" to "cpp",
+        "c++23" to "cpp",
         "csharp" to "csharp",
         "cs" to "csharp",
         "c#" to "csharp",
@@ -101,7 +116,22 @@ object CodeLanguageDetector {
         "diff" to "diff",
         "http" to "http",
         "powershell" to "powershell",
+        "pwsh" to "powershell",
         "ps1" to "powershell",
+        "groovy" to "groovy",
+        "gradle" to "groovy",
+        "dart" to "dart",
+        "swift" to "swift",
+        "perl" to "perl",
+        "pl" to "perl",
+        "r" to "r",
+        "objc" to "objc",
+        "objective-c" to "objc",
+        "cmake" to "cmake",
+        "makefile" to "makefile",
+        "make" to "makefile",
+        "dockerfile" to "dockerfile",
+        "docker" to "dockerfile",
         "text" to "",
         "plain" to "",
         "plaintext" to "",
@@ -114,7 +144,11 @@ object CodeLanguageDetector {
     // Excluye deliberadamente tokens de 1 letra como "c" para evitar falsos positivos con clases de estilo.
     private val STANDALONE_CLASS_ALIASES = ALIASES.filterKeys { it.length >= 2 }
 
-    fun detect(el: Element, content: String): DetectedCodeLanguage {
+    fun detect(
+        el: Element,
+        content: String,
+        pageLanguageHint: String? = null
+    ): DetectedCodeLanguage {
         val candidates = collectCandidateElements(el)
 
         // 1. Atributos explícitos (data-language, data-lang, lang)
@@ -204,8 +238,31 @@ object CodeLanguageDetector {
             )
         }
 
-        // 7. Categoría neutral (nunca inventar Bash ni otro lenguaje)
+        // 7. Contexto explícito de página (p. ej. tablas de sintaxis MediaWiki t-sdsc-begin en cppreference /w/cpp/ o /w/c/)
+        val cleanHint = pageLanguageHint?.let(::normalizeAlias)
+        if (!cleanHint.isNullOrBlank()) {
+            return DetectedCodeLanguage(
+                language = cleanHint,
+                source = "page:context"
+            )
+        }
+
+        // 8. Categoría neutral (nunca inventar Bash ni otro lenguaje)
         return DetectedCodeLanguage(language = "", source = "neutral")
+    }
+
+    /**
+     * Infiere un contexto explícito de lenguaje SOLO para rutas inequívocas de documentación oficial
+     * (p. ej. `cppreference.com/w/cpp/...` o `cppreference.com/w/c/...`), evitando falsos positivos.
+     */
+    fun inferPageLanguageHint(pageUrl: String, pageTitle: String? = null): String? {
+        val lowerUrl = pageUrl.lowercase(Locale.ROOT)
+        val lowerTitle = pageTitle.orEmpty().lowercase(Locale.ROOT)
+        return when {
+            lowerUrl.contains("cppreference.com/w/cpp/") || lowerTitle.contains("c++ reference") -> "cpp"
+            lowerUrl.contains("cppreference.com/w/c/") -> "c"
+            else -> null
+        }
     }
 
     fun displayLabel(language: String): String = when (language.lowercase(Locale.ROOT).trim()) {
@@ -236,7 +293,16 @@ object CodeLanguageDetector {
         "yaml" -> "YAML"
         "toml" -> "TOML"
         "markdown" -> "Markdown"
-        "powershell" -> "PowerShell"
+        "powershell", "pwsh", "ps1" -> "PowerShell"
+        "groovy", "gradle" -> "Groovy"
+        "dart" -> "Dart"
+        "swift" -> "Swift"
+        "perl" -> "Perl"
+        "r" -> "R"
+        "objc", "objective-c" -> "Objective-C"
+        "cmake" -> "CMake"
+        "makefile", "make" -> "Makefile"
+        "dockerfile", "docker" -> "Dockerfile"
         else -> language.uppercase(Locale.ROOT)
     }
 
@@ -311,8 +377,27 @@ object CodeLanguageDetector {
             return "json"
         }
 
-        // C++ inequívoco
-        if (content.contains("#include") || content.contains("std::")) {
+        // PowerShell inequívoco (cmdlets estándar Verb-Noun o $env:)
+        if (Regex("""\b(?:Get-ChildItem|Set-Location|Write-Host|Invoke-WebRequest|New-Item|Remove-Item|Get-Content)\b|[$]env:[A-Za-z_]\w*""")
+                .containsMatchIn(content)
+        ) {
+            return "powershell"
+        }
+
+        // C vs C++ inequívoco
+        val hasCppMarkers = content.contains("std::") ||
+            Regex("""#include\s*<(?:iostream|vector|string|memory|algorithm|map|unordered_map|ranges|span|thread|chrono|array|optional|variant)>""")
+                .containsMatchIn(content) ||
+            Regex("""\b(?:constexpr|namespace|template\s*<|nullptr)\b""").containsMatchIn(content)
+        if (hasCppMarkers) {
+            return "cpp"
+        }
+        val hasCInclude = Regex("""#include\s*<(?:stdio|stdlib|string|stdint|stdbool|math|time|unistd|pthread|errno|ctype)\.h>""")
+            .containsMatchIn(content)
+        if (hasCInclude) {
+            return "c"
+        }
+        if (content.contains("#include")) {
             return "cpp"
         }
 

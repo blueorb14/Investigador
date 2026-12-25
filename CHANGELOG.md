@@ -2,6 +2,30 @@
 
 Esquema de versionado: `principal.subversion.agregados.correcciones.pruebas.año`
 
+## [0.2.1.4.0.2026] — Versión pública `0.2.1.4` (versionCode `10`)
+
+### Mejorado (Rama correctiva `0.2.1.x` — Código, lenguajes y consolidación)
+- **Clasificador refinado (`CodeLanguageDetector`):** añadidos alias `c89/c99/c11/c17/c23`, `cpp11..23`, `c++11..23`, `pwsh`, `groovy`, `gradle`, `dart`, `swift`, `perl`, `r`, `objc`, `objective-c`, `cmake`, `makefile`, `dockerfile`; distinción explícita entre **C** (`#include <stdio.h>`) y **C++** (`std::`, `<iostream>`, `constexpr`, `namespace`, `template<`, `nullptr`); heurística estricta de PowerShell (`Get-ChildItem`, `$env:`, etc.); y contexto explícito de página (`page:context` vía `inferPageLanguageHint`) únicamente para rutas inequívocas (`cppreference.com/w/cpp/` → `cpp`, `cppreference.com/w/c/` → `c`).
+- **Ejemplos multi-bloque y tablas de sintaxis MediaWiki (`StructuredContentParser`):** `div.t-example` conserva todos los bloques de código distintos en orden en lugar de solo `selectFirst(...)`; `table.t-sdsc-begin`/`t-dcl-begin` usa `pageLanguageHint` para evitar mostrar `CÓDIGO` en declaraciones C++ de `cppreference`.
+- **Matriz consolidada de pruebas (`CodeAndRegression0214Test`):** **56/56 pruebas JVM aprobadas** (0 fallos, 0 errores) sobre los 4 snapshots reales en disco (`mdn_img.html`, `owasp_pqc.html`, `nist_pqc.html`, `rwth_intro.html`) y fixture realista `cppreference` (la URL real sigue devolviendo `HTTP 403` desde este contenedor).
+
+## [0.2.1.3.0.2026] — Versión pública `0.2.1.3` (versionCode `9`)
+
+### Corregido (Rama correctiva `0.2.1.x` — Tablas de extremo a extremo)
+- **Modelo estructurado sin pérdida (`ExtractionDiagnostics`):** añadidos `TableSection`, `TableCellAlign`, `TableCellData`, `TableRowData`, `StructuredTable` y campo por defecto `extractedTables` (sin migración de Room).
+- **Parser completo (`StructuredContentParser`):** extracción de tablas y `<pre>` dentro de `<figure>` (recupera `Technical summary` en MDN `<img>`), eliminación del recorte silencioso de 8 columnas, preservación de `<thead>`, `<tbody>`, `<tfoot>`, `<caption>`, `rowspan`, `colspan`, alineación, tablas sin cabecera y tablas anidadas sin contaminación de filas, con límite explícito de seguridad `MAX_TABLE_ROWS = 200`.
+- **Visualizador real (`StructuredTableView`):** sustitución del texto plano `|` en `ResearchDetailScreen` por una rejilla Compose con cabeceras/pies diferenciados, bordes, texto envuelto, alineación, desplazamiento horizontal, celdas combinadas, paginación (>30 filas) y respaldo `parseMarkdownTable()` para registros antiguos.
+- **Pruebas (`TableExtraction0213Test`):** **5/5 tablas OWASP PQC**, **2/2 tablas MDN**, tabla compleja con 12 columnas sin recorte; **53/53 pruebas JVM aprobadas**.
+
+## [0.2.1.2.0.2026] — Versión pública `0.2.1.2` (versionCode `8`)
+
+### Corregido (Rama correctiva `0.2.1.x` — Imágenes de extremo a extremo)
+- **Extracción completa (`StructuredContentParser`):** soporte de `<img>`, `<picture>`, `<source>`, `srcset`, `data-src`, `data-srcset`, `data-lazy-src`, `data-original`, `sizes`, `loading`, dimensiones en atributos y `style="width/height:..px"`, imágenes dentro de `<table>`, conservación sin pérdida de `alt=""` (`SIN_ALT`), detección de SVG (`UNSUPPORTED_FORMAT`), resolución contra `finalUrl` y marcadores inline `![alt](rhub-img:<id>)`.
+- **Descarga y caché local validada (`ImageAssetManager`):** HTTP/HTTPS exclusivo, validación de `Content-Type` y magic bytes (PNG/JPEG/GIF/WebP/BMP), rechazo de SVG y HTML disfrazado, límites de 3 MB/imagen y 12 MB/investigación, deduplicación, escritura atómica `.tmp` y limpieza automática (`ResearchViewModel` / `ResearchWorker`).
+- **Empaquetado `.rhub` y Markdown (`RhubFormatManager`, `DocumentFormatter`):** empaquetado/restauración segura bajo `images/` (Zip Slip + magic bytes) sin filtrar rutas locales del dispositivo; resolución de `rhub-img:<id>` a URL HTTP/HTTPS real en exportación `.md`.
+- **Visualización real (`ResearchDetailScreen`):** `ImageDocumentBlock` con decodificación muestreada en `Dispatchers.IO` (≤1024 px), tarjetas honestas de estado/error/SVG y galería adicional para imágenes no inline.
+- **Pruebas (`ImageExtraction0212Test`):** servidor HTTP local real, **3/3 PNG FIPS en `nist_pqc.html`**, roundtrip `.rhub` con imagen; **49/49 pruebas JVM aprobadas**.
+
 ## [0.2.1.1.0.2026] — Versión pública `0.2.1.1` (versionCode `7`)
 
 ### Corregido (Rama correctiva `0.2.1.x` — Bloques de código)

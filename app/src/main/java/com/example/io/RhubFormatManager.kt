@@ -1,12 +1,14 @@
 package com.example.io
 
 import com.example.AppInfo
+import com.example.engine.ImageAssetManager
+import com.example.model.ImageDownloadStatus
 import com.example.model.ResearchRecord
 import com.example.model.ResearchSource
 import com.example.model.ResearchStatus
 import com.example.model.SourceExtractionStatus
-import com.example.model.SourceInputType
 import com.example.model.VerificationStatus
+import com.example.model.SourceInputType
 import com.squareup.moshi.Moshi
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -48,26 +50,76 @@ class RhubFormatManager(
             sourceCount = record.sources.size
         )
 
+        // Preparar imágenes locales verificadas para empaquetar bajo images/ sin filtrar rutas del dispositivo
+        val imageBinaries = LinkedHashMap<String, ByteArray>()
+        val pathToArchiveEntry = LinkedHashMap<String, String>()
+        val packagedSources = record.sources.mapIndexed { srcIdx, source ->
+            val diag = source.diagnostics
+            val updatedDiag = if (diag != null && diag.extractedImages.isNotEmpty()) {
+                val mappedImages = diag.extractedImages.mapIndexed { imgIdx, img ->
+                    val localPath = img.localPath
+                    if (!localPath.isNullOrBlank()) {
+                        val file = File(localPath)
+                        if (file.isFile && file.length() in 1L..ImageAssetManager.MAX_IMAGE_BYTES) {
+                            val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+                            val existingEntry = pathToArchiveEntry[canonical]
+                            if (existingEntry != null) {
+                                img.copy(localPath = "$RHUB_ZIP_PREFIX$existingEntry")
+                            } else {
+                                val bytes = runCatching { file.readBytes() }.getOrNull()
+                                val magic = bytes?.let { ImageAssetManager.detectImageMagic(it) }
+                                if (bytes != null && magic != null &&
+                                    imageBinaries.values.sumOf { it.size.toLong() } + bytes.size <= MAX_TOTAL_IMAGES_ARCHIVE_BYTES
+                                ) {
+                                    val safeId = ImageAssetManager.sanitizeSegment(img.id.ifBlank { "img_${imgIdx + 1}" })
+                                    val entryName = "images/s${srcIdx + 1}_$safeId.${magic.extension}"
+                                    imageBinaries[entryName] = bytes
+                                    pathToArchiveEntry[canonical] = entryName
+                                    img.copy(
+                                        localPath = "$RHUB_ZIP_PREFIX$entryName",
+                                        mimeType = magic.mimeType,
+                                        byteSize = bytes.size.toLong(),
+                                        downloadStatus = ImageDownloadStatus.DOWNLOADED
+                                    )
+                                } else {
+                                    img.copy(localPath = null)
+                                }
+                            }
+                        } else {
+                            img.copy(localPath = null)
+                        }
+                    } else {
+                        img
+                    }
+                }
+                diag.copy(
+                    extractedImages = mappedImages,
+                    imagesDownloadedCount = mappedImages.count { it.downloadStatus == ImageDownloadStatus.DOWNLOADED }
+                )
+            } else {
+                diag
+            }
+            RhubSourceEntry(
+                id = source.id,
+                inputType = source.inputType.name,
+                originalUrl = source.originalUrl,
+                finalUrl = source.finalUrl,
+                title = source.title,
+                consultedAt = source.consultedAt,
+                httpStatusCode = source.httpStatusCode,
+                extractedContent = source.extractedContent,
+                extractionStatus = source.extractionStatus.name,
+                verificationStatus = source.verificationStatus.name,
+                errorDetail = source.errorDetail,
+                localAttachmentPath = source.localAttachmentPath,
+                contentMimeType = source.contentMimeType,
+                diagnostics = updatedDiag
+            )
+        }
+
         val sourcesDoc = RhubSourcesDocument(
             formatVersion = AppInfo.RHUB_FORMAT_VERSION,
-            sources = record.sources.map { source ->
-                RhubSourceEntry(
-                    id = source.id,
-                    inputType = source.inputType.name,
-                    originalUrl = source.originalUrl,
-                    finalUrl = source.finalUrl,
-                    title = source.title,
-                    consultedAt = source.consultedAt,
-                    httpStatusCode = source.httpStatusCode,
-                    extractedContent = source.extractedContent,
-                    extractionStatus = source.extractionStatus.name,
-                    verificationStatus = source.verificationStatus.name,
-                    errorDetail = source.errorDetail,
-                    localAttachmentPath = source.localAttachmentPath,
-                    contentMimeType = source.contentMimeType,
-                    diagnostics = source.diagnostics
-                )
-            }
+            sources = packagedSources
         )
 
         val metadataInfo = RhubMetadataInfo(
@@ -81,6 +133,12 @@ class RhubFormatManager(
             writeZipTextEntry(zip, "investigation.md", DocumentFormatter.toMarkdown(record))
             writeZipTextEntry(zip, "sources.json", sourcesAdapter.toJson(sourcesDoc))
             writeZipTextEntry(zip, "metadata/info.json", infoAdapter.toJson(metadataInfo))
+            imageBinaries.forEach { (entryName, bytes) ->
+                val entry = ZipEntry(entryName)
+                zip.putNextEntry(entry)
+                zip.write(bytes)
+                zip.closeEntry()
+            }
         }
     }
 
@@ -96,10 +154,12 @@ class RhubFormatManager(
      */
     fun importFromStream(
         inputStream: InputStream,
-        sourceFileName: String = "investigacion.rhub"
+        sourceFileName: String = "investigacion.rhub",
+        targetImagesDir: File? = null
     ): Result<ResearchRecord> {
         return try {
             val entriesContent = LinkedHashMap<String, ByteArray>()
+            val imageEntries = LinkedHashMap<String, ByteArray>()
             var entryCount = 0
             var totalBytes = 0L
             val sandboxRoot = File("/rhub_virtual_sandbox").canonicalFile
@@ -118,10 +178,20 @@ class RhubFormatManager(
                     validateSafeEntryName(sandboxRoot, name)
 
                     if (!entry.isDirectory) {
-                        val content = readEntrySafely(zis, MAX_TOTAL_UNCOMPRESSED_BYTES - totalBytes)
+                        val remainingGlobal = MAX_TOTAL_UNCOMPRESSED_BYTES - totalBytes
+                        val isImageEntry = name.startsWith("images/") && !name.endsWith("/")
+                        val allowedForEntry = if (isImageEntry) {
+                            minOf(remainingGlobal, ImageAssetManager.MAX_IMAGE_BYTES)
+                        } else {
+                            remainingGlobal
+                        }
+                        val content = readEntrySafely(zis, allowedForEntry)
                         totalBytes += content.size
-                        if (name == "manifest.json" || name == "sources.json" || name == "investigation.md") {
-                            entriesContent[name] = content
+                        when {
+                            name == "manifest.json" || name == "sources.json" || name == "investigation.md" ->
+                                entriesContent[name] = content
+                            isImageEntry && content.isNotEmpty() ->
+                                imageEntries[name] = content
                         }
                     }
                     zis.closeEntry()
@@ -151,7 +221,59 @@ class RhubFormatManager(
                 sourcesAdapter.fromJson(String(it, Charsets.UTF_8))
             }
 
+            // Restaurar imágenes verificadas en targetImagesDir/<researchId>/ si se proporcionó directorio
+            val restoredPaths = LinkedHashMap<String, Pair<File, ImageAssetManager.ImageMagic>>()
+            if (targetImagesDir != null && imageEntries.isNotEmpty()) {
+                val destDir = File(targetImagesDir, ImageAssetManager.sanitizeSegment(researchId)).apply { mkdirs() }
+                for ((entryName, bytes) in imageEntries) {
+                    val magic = ImageAssetManager.detectImageMagic(bytes) ?: continue
+                    val baseName = ImageAssetManager.sanitizeSegment(
+                        entryName.removePrefix("images/").substringBeforeLast('.')
+                    )
+                    val targetFile = File(destDir, "$baseName.${magic.extension}")
+                    targetFile.writeBytes(bytes)
+                    restoredPaths[entryName] = targetFile to magic
+                }
+            }
+
             val domainSources = sourcesDoc?.sources.orEmpty().map { s ->
+                val rawDiag = s.diagnostics
+                val restoredDiag = if (rawDiag != null && rawDiag.extractedImages.isNotEmpty()) {
+                    val remappedImages = rawDiag.extractedImages.map { img ->
+                        val ref = img.localPath
+                        if (!ref.isNullOrBlank() && ref.startsWith(RHUB_ZIP_PREFIX)) {
+                            val entryName = ref.removePrefix(RHUB_ZIP_PREFIX)
+                            val restored = restoredPaths[entryName]
+                            if (restored != null) {
+                                img.copy(
+                                    localPath = restored.first.absolutePath,
+                                    mimeType = restored.second.mimeType,
+                                    byteSize = restored.first.length(),
+                                    downloadStatus = ImageDownloadStatus.DOWNLOADED,
+                                    errorReason = null
+                                )
+                            } else {
+                                img.copy(
+                                    localPath = null,
+                                    downloadStatus = if (targetImagesDir != null) ImageDownloadStatus.FAILED else ImageDownloadStatus.DETECTED,
+                                    errorReason = if (targetImagesDir != null) "Imagen no incluida o inválida dentro del paquete RHUB." else null
+                                )
+                            }
+                        } else if (!ref.isNullOrBlank() && !File(ref).isFile) {
+                            img.copy(localPath = null)
+                        } else {
+                            img
+                        }
+                    }
+                    rawDiag.copy(
+                        extractedImages = remappedImages,
+                        imagesDownloadedCount = remappedImages.count { it.downloadStatus == ImageDownloadStatus.DOWNLOADED },
+                        imagesFailedCount = remappedImages.count { it.downloadStatus == ImageDownloadStatus.FAILED }
+                    )
+                } else {
+                    rawDiag
+                }
+
                 ResearchSource(
                     id = UUID.randomUUID().toString(),
                     researchId = researchId,
@@ -167,7 +289,7 @@ class RhubFormatManager(
                     errorDetail = s.errorDetail,
                     localAttachmentPath = s.localAttachmentPath,
                     contentMimeType = s.contentMimeType,
-                    diagnostics = s.diagnostics
+                    diagnostics = restoredDiag
                 )
             }
 
@@ -243,7 +365,9 @@ class RhubFormatManager(
     }
 
     companion object {
-        const val MAX_ZIP_ENTRIES = 64
-        const val MAX_TOTAL_UNCOMPRESSED_BYTES = 10L * 1024L * 1024L // 10 MB
+        const val MAX_ZIP_ENTRIES = 128
+        const val MAX_TOTAL_UNCOMPRESSED_BYTES = 25L * 1024L * 1024L // 25 MB
+        const val MAX_TOTAL_IMAGES_ARCHIVE_BYTES = 12L * 1024L * 1024L // 12 MB
+        const val RHUB_ZIP_PREFIX = "rhub-zip:"
     }
 }
