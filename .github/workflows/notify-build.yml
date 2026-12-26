@@ -4,6 +4,7 @@ on:
   workflow_run:
     workflows:
       - "CI/CD — Pruebas, compilación y publicación APK"
+      - "Research Hub — Compilación de prueba"
     types:
       - in_progress
       - completed
@@ -21,7 +22,7 @@ jobs:
     # workflow_run can expose secrets, so accept only runs from this repository
     # and only the exact trusted build workflow.
     if: >-
-      github.event.workflow_run.workflow_id == 466382620 &&
+      (github.event.workflow_run.workflow_id == 466382620 || github.event.workflow_run.name == 'Research Hub — Compilación de prueba') &&
       github.event.workflow_run.repository.full_name == github.repository &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
