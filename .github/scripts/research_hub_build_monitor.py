@@ -183,7 +183,7 @@ def main() -> int:
                 f"Finalización estimada: <b>{html.escape(eta.astimezone().strftime('%H:%M:%S'))}</b>\n"
                 f"Confianza: {confidence}")
         else: estimate_line = "Estimación: aún no hay compilaciones exitosas anteriores suficientes."
-        message = (f"🔨 <b>Research Hub — compilación {label + " " if label else ""}iniciada</b>\n{"Build de prueba" if test_run else "Build"} #{number} · intento {attempt}\n"
+        message = (f"🔨 <b>Research Hub — compilación {label + ' ' if label else ''}iniciada</b>\n{'Build de prueba' if test_run else 'Build'} #{number} · intento {attempt}\n"
             f"Rama: <code>{branch}</code>\nCommit: <code>{commit}</code>\n{estimate_line}\n"
             f"<a href=\"{html.escape(run_url or '', quote=True)}\">Ver ejecución en GitHub</a>")
         send_telegram(os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"], message)
@@ -195,7 +195,7 @@ def main() -> int:
         raw = run.get("conclusion") or "unknown"
         state = {"success": "Correcta", "failure": "Fallida", "timed_out": "Fallida",
                  "cancelled": "Cancelada", "skipped": "Omitida", "neutral": "Omitida"}.get(raw, "Fallida")
-        if raw == "success" and test_run:
+        if test_run:
             release, apk, version, vc = None, test_artifact_url(repo, int(run["id"]), gh), None, None
         elif raw == "success":
             release, apk, version, vc = release_info(repo, run.get("head_sha", ""), gh)
@@ -219,7 +219,7 @@ def main() -> int:
         links = f"\n<a href=\"{html.escape(run_url or '', quote=True)}\">Ver ejecución</a>"
         if release: links += f" · <a href=\"{html.escape(release, quote=True)}\">Release</a>"
         if apk: links += f" · <a href=\"{html.escape(apk, quote=True)}\">{'Descargar Artifact APK' if test_run else 'Descargar APK'}</a>"
-        message = (f"{emoji} <b>Research Hub — compilación {label + " " if label else ""}finalizada</b>\nBuild #{number} · intento {attempt}\n"
+        message = (f"{emoji} <b>Research Hub — compilación {label + ' ' if label else ''}finalizada</b>\nBuild #{number} · intento {attempt}\n"
             f"Estado: <b>{state}</b>\nDuración real: <b>{html.escape(fmt(actual))}</b>{comparison}\n"
             f"{html.escape(tests)}{links}")
         send_telegram(os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"], message)
