@@ -21,8 +21,14 @@ import java.util.Locale
  * - Redes privadas RFC 1918 (10/8, 172.16/12, 192.168/16)
  * - CGNAT (100.64.0.0/10)
  * - Link-local y metadatos cloud (169.254.0.0/16, fe80::/10)
- * - IPv6 ULA (fc00::/7) y multicast
- * - Direcciones IPv4 mapeadas en IPv6 (::ffff:a.b.c.d) cuando la IPv4 interna está bloqueada
+ * - IPv6 ULA (fc00::/7), link-local (fe80::/10), multicast y documentación (2001:db8::/32)
+ * - IPv6 de transición o con IPv4 embebida:
+ *   - IPv4-mapped (::ffff:0:0/96) e IPv4-translated (::ffff:0:0:0/96): valida la IPv4 embebida
+ *   - IPv4-compatible (::/96, obsoleto): bloqueado completamente
+ *   - NAT64 local-use (64:ff9b:1::/48): bloqueado completamente
+ *   - NAT64 well-known (64:ff9b::/96): valida la IPv4 embebida (evita falsos bloqueos en redes móviles IPv6)
+ *   - 6to4 (2002::/16): valida la IPv4 embebida
+ *   - Teredo (2001::/32): valida la IPv4 de servidor y la IPv4 de cliente (invertida con XOR)
  */
 object NetworkSecurityGuard {
 
@@ -48,7 +54,9 @@ object NetworkSecurityGuard {
 
         if (!allowLocalAddressesForTesting) {
             if (isBlockedHostname(host)) return null
+            if (host.contains(':') && host.contains('%')) return null
             val literalIp = parseLiteralIpIfPresent(host)
+            if (host.contains(':') && literalIp == null) return null
             if (literalIp != null && isBlockedAddress(literalIp)) return null
         }
         return uri.toString()
@@ -79,7 +87,13 @@ object NetworkSecurityGuard {
         if (isBlockedHostname(host)) {
             return "Por seguridad, no se permiten conexiones a direcciones locales o internas."
         }
+        if (host.contains(':') && host.contains('%')) {
+            return "Por seguridad, no se permiten direcciones IPv6 con identificador de zona local."
+        }
         val literalIp = parseLiteralIpIfPresent(host)
+        if (host.contains(':') && literalIp == null) {
+            return "La dirección IPv6 no tiene un formato válido."
+        }
         if (literalIp != null && isBlockedAddress(literalIp)) {
             return "Por seguridad, no se permiten conexiones a redes privadas, loopback o metadatos internos."
         }
@@ -134,17 +148,71 @@ object NetworkSecurityGuard {
     }
 
     private fun isBlockedIpv6Bytes(b: ByteArray): Boolean {
-        // IPv4-mapped IPv6: ::ffff:a.b.c.d
+        val b0 = b[0].toInt() and 0xFF
+        val b1 = b[1].toInt() and 0xFF
+        val b2 = b[2].toInt() and 0xFF
+        val b3 = b[3].toInt() and 0xFF
+        val b4 = b[4].toInt() and 0xFF
+        val b5 = b[5].toInt() and 0xFF
+
+        // Unique Local Addresses fc00::/7
+        if ((b0 and 0xFE) == 0xFC) return true
+        // Link-local fe80::/10
+        if (b0 == 0xFE && ((b1 and 0xC0) == 0x80)) return true
+
+        // IPv4-compatible IPv6 ::/96 (obsoleto RFC 4291; incluye :: y ::1)
+        val isIpv4Compatible = (0..11).all { b[it] == 0.toByte() }
+        if (isIpv4Compatible) return true
+
+        // IPv4-mapped IPv6: ::ffff:a.b.c.d (RFC 4291)
         val isIpv4Mapped = (0..9).all { b[it] == 0.toByte() } &&
             b[10] == 0xFF.toByte() && b[11] == 0xFF.toByte()
         if (isIpv4Mapped) {
             return isBlockedIpv4Bytes(byteArrayOf(b[12], b[13], b[14], b[15]))
         }
-        val b0 = b[0].toInt() and 0xFF
-        // Unique Local Addresses fc00::/7
-        if ((b0 and 0xFE) == 0xFC) return true
-        // Link-local fe80::/10
-        if (b0 == 0xFE && ((b[1].toInt() and 0xC0) == 0x80)) return true
+
+        // IPv4-translated IPv6: ::ffff:0:0:0/96 (RFC 2765)
+        val isIpv4Translated = (0..7).all { b[it] == 0.toByte() } &&
+            b[8] == 0xFF.toByte() && b[9] == 0xFF.toByte() &&
+            b[10] == 0.toByte() && b[11] == 0.toByte()
+        if (isIpv4Translated) {
+            return isBlockedIpv4Bytes(byteArrayOf(b[12], b[13], b[14], b[15]))
+        }
+
+        // NAT64 local-use: 64:ff9b:1::/48 (RFC 8215) -> siempre uso interno/local
+        if (b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B && b4 == 0x00 && b5 == 0x01) {
+            return true
+        }
+
+        // NAT64 well-known: 64:ff9b::/96 (RFC 6052) -> validar IPv4 embebida (permite IPv4 públicas legítimas)
+        val isNat64WellKnown = b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B &&
+            (4..11).all { b[it] == 0.toByte() }
+        if (isNat64WellKnown) {
+            return isBlockedIpv4Bytes(byteArrayOf(b[12], b[13], b[14], b[15]))
+        }
+
+        // 6to4: 2002::/16 (RFC 3056) -> validar IPv4 embebida en bytes 2..5
+        if (b0 == 0x20 && b1 == 0x02) {
+            return isBlockedIpv4Bytes(byteArrayOf(b[2], b[3], b[4], b[5]))
+        }
+
+        // Teredo: 2001:0000::/32 (RFC 4380) -> validar IPv4 servidor (4..7) y cliente XOR 0xFF (12..15)
+        if (b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) {
+            val serverIpv4 = byteArrayOf(b[4], b[5], b[6], b[7])
+            val clientIpv4 = byteArrayOf(
+                (b[12].toInt() xor 0xFF).toByte(),
+                (b[13].toInt() xor 0xFF).toByte(),
+                (b[14].toInt() xor 0xFF).toByte(),
+                (b[15].toInt() xor 0xFF).toByte()
+            )
+            return isBlockedIpv4Bytes(serverIpv4) || isBlockedIpv4Bytes(clientIpv4)
+        }
+
+        // Documentación IPv6: 2001:0db8::/32 (RFC 3849)
+        if (b0 == 0x20 && b1 == 0x01 && b2 == 0x0D && b3 == 0xB8) {
+            return true
+        }
+
         return false
     }
 
@@ -177,8 +245,46 @@ object NetworkSecurityGuard {
         }
     }
 
+    data class DowngradeTransition(
+        val fromUrl: String,
+        val toUrl: String,
+        val fromHost: String,
+        val toHost: String
+    ) {
+        fun toUserWarning(): String =
+            "Advertencia de seguridad: la conexión pasó de HTTPS a HTTP sin cifrar durante una redirección ($fromHost → $toHost). El contenido recibido podría haber sido alterado en tránsito."
+    }
+
+    /**
+     * Inspecciona la cadena completa de respuestas previas de OkHttp (de la más antigua a la más reciente)
+     * para detectar cualquier transición HTTPS → HTTP en redirecciones simples o encadenadas.
+     */
+    fun findHttpsToHttpDowngrade(response: Response): DowngradeTransition? {
+        val chain = mutableListOf<Response>()
+        var current: Response? = response
+        while (current != null) {
+            chain.add(current)
+            current = current.priorResponse
+        }
+        chain.reverse()
+        for (i in 0 until chain.size - 1) {
+            val fromReq = chain[i].request.url
+            val toReq = chain[i + 1].request.url
+            if (fromReq.isHttps && !toReq.isHttps) {
+                return DowngradeTransition(
+                    fromUrl = fromReq.toString(),
+                    toUrl = toReq.toString(),
+                    fromHost = fromReq.host,
+                    toHost = toReq.host
+                )
+            }
+        }
+        return null
+    }
+
     class SafeRedirectInterceptor(
-        private val allowLocalAddressesForTesting: Boolean = false
+        private val allowLocalAddressesForTesting: Boolean = false,
+        private val onHttpsToHttpDowngrade: ((DowngradeTransition) -> Unit)? = null
     ) : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val req = chain.request()
@@ -189,10 +295,23 @@ object NetworkSecurityGuard {
             if (response.isRedirect) {
                 val location = response.header("Location")
                 if (!location.isNullOrBlank()) {
-                    val resolved = req.url.resolve(location)?.toString()
-                    if (resolved == null || validateExternalUrl(resolved, allowLocalAddressesForTesting) == null) {
+                    val resolvedHttpUrl = req.url.resolve(location)
+                    val resolved = resolvedHttpUrl?.toString()
+                    if (resolvedHttpUrl == null || resolved == null ||
+                        validateExternalUrl(resolved, allowLocalAddressesForTesting) == null
+                    ) {
                         response.close()
                         throw IOException("Redirección bloqueada por política de seguridad de red.")
+                    }
+                    if (req.url.isHttps && !resolvedHttpUrl.isHttps) {
+                        onHttpsToHttpDowngrade?.invoke(
+                            DowngradeTransition(
+                                fromUrl = req.url.toString(),
+                                toUrl = resolved,
+                                fromHost = req.url.host,
+                                toHost = resolvedHttpUrl.host
+                            )
+                        )
                     }
                 }
             }

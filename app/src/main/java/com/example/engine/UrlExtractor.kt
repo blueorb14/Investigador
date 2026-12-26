@@ -80,9 +80,11 @@ class UrlExtractor(
                 val finalUrl = response.request.url.toString()
                 val code = response.code
                 val contentType = response.header("Content-Type")?.lowercase()
+                val downgradeWarning = NetworkSecurityGuard.findHttpsToHttpDowngrade(response)?.toUserWarning()
 
                 if (!response.isSuccessful) {
                     val (status, message) = mapHttpError(code, response.message)
+                    val fullMessage = if (downgradeWarning != null) "$message\n$downgradeWarning" else message
                     return@withContext ExtractionResult(
                         originalUrl = valid.normalizedUrl,
                         finalUrl = finalUrl,
@@ -91,7 +93,7 @@ class UrlExtractor(
                         httpStatusCode = code,
                         contentMimeType = contentType,
                         status = status,
-                        errorDetail = message
+                        errorDetail = fullMessage
                     )
                 }
 
@@ -182,13 +184,14 @@ class UrlExtractor(
                                 rawBodyBytes = bytes.size,
                                 downloadTruncated = downloadTruncated,
                                 textTruncated = rawBody.trim().length > AppInfo.MAX_EXTRACTED_TEXT_CHARS,
-                                potentiallyIncomplete = rawBody.trim().length > AppInfo.MAX_EXTRACTED_TEXT_CHARS || downloadTruncated
+                                potentiallyIncomplete = rawBody.trim().length > AppInfo.MAX_EXTRACTED_TEXT_CHARS || downloadTruncated,
+                                warnings = listOfNotNull(downgradeWarning)
                             )
                         )
                     }
                 }
 
-                return@withContext parseHtmlDocument(
+                val parsedResult = parseHtmlDocument(
                     html = rawBody,
                     originalUrl = valid.normalizedUrl,
                     finalUrl = finalUrl,
@@ -197,6 +200,16 @@ class UrlExtractor(
                     rawBodyBytes = bytes.size,
                     downloadTruncated = downloadTruncated
                 )
+                return@withContext if (downgradeWarning != null) {
+                    val existingDiag = parsedResult.diagnostics ?: ExtractionDiagnostics()
+                    parsedResult.copy(
+                        diagnostics = existingDiag.copy(
+                            warnings = (listOf(downgradeWarning) + existingDiag.warnings).distinct()
+                        )
+                    )
+                } else {
+                    parsedResult
+                }
             }
         } catch (ce: CancellationException) {
             call.cancel()

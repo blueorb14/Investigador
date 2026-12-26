@@ -172,13 +172,20 @@ def cmd_check_version_code(args: argparse.Namespace) -> None:
         )
 
 
+_SHA256_COMPACT_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_SHA256_COLON_RE = re.compile(r"^(?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}$")
+
+
 def normalize_sha256(raw: str | None) -> str | None:
-    if raw is None:
+    if raw is None or not isinstance(raw, str):
         return None
-    cleaned = re.sub(r"[:\s]+", "", raw).lower()
-    if not re.fullmatch(r"[0-9a-f]{64}", cleaned):
+    if any(ch.isspace() for ch in raw):
         return None
-    return cleaned
+    if _SHA256_COMPACT_RE.fullmatch(raw):
+        return raw.lower()
+    if _SHA256_COLON_RE.fullmatch(raw):
+        return raw.replace(":", "").lower()
+    return None
 
 
 def cmd_verify_cert_sha256(args: argparse.Namespace) -> None:
@@ -186,13 +193,13 @@ def cmd_verify_cert_sha256(args: argparse.Namespace) -> None:
     if expected is None:
         raise SystemExit(
             "ANDROID_EXPECTED_CERT_SHA256 ausente, vacío o con formato inválido "
-            "(se esperan exactamente 64 caracteres hexadecimales, con o sin ':')."
+            "(se esperan exactamente 64 caracteres hexadecimales o 32 pares separados por ':', sin espacios)."
         )
     actual = normalize_sha256(args.actual)
     if actual is None:
         raise SystemExit(
             "No se pudo obtener una huella SHA-256 válida del certificado "
-            "(se esperan exactamente 64 caracteres hexadecimales, con o sin ':')."
+            "(se esperan exactamente 64 caracteres hexadecimales o 32 pares separados por ':', sin espacios)."
         )
     if not hmac.compare_digest(expected, actual):
         raise SystemExit(
