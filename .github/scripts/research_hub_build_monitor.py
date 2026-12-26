@@ -8,6 +8,10 @@ from typing import Any
 NOTION = "https://api.notion.com/v1"
 GITHUB = "https://api.github.com"
 TELEGRAM = "https://api.telegram.org"
+TEST_WORKFLOW_NAME = "Research Hub — Compilación de prueba"
+
+def is_test_run(run: dict[str, Any]) -> bool:
+    return run.get("name") == TEST_WORKFLOW_NAME
 
 def request_json(url: str, method: str = "GET", headers: dict[str, str] | None = None,
                  payload: dict[str, Any] | None = None, retries: int = 3) -> dict[str, Any]:
@@ -51,7 +55,7 @@ def rt(value: str | None) -> dict[str, Any]:
 
 def props(run: dict[str, Any], state: str, started: str | None, **extra: Any) -> dict[str, Any]:
     p: dict[str, Any] = {
-        "Build": {"title": [{"type": "text", "text": {"content": f"Build #{run.get('run_number')} · intento {run.get('run_attempt', 1)}"}}]},
+        "Build": {"title": [{"type": "text", "text": {"content": f"{'Build de prueba' if is_test_run(run) else 'Build'} #{run.get('run_number')} · intento {run.get('run_attempt', 1)}"}}]},
         "Run ID": {"number": run.get("id")},
         "Run attempt": {"number": run.get("run_attempt", 1)},
         "Estado": {"select": {"name": state}},
@@ -122,6 +126,11 @@ def release_info(repo: str, sha: str, h: dict[str, str]) -> tuple[str | None, st
     version = re.search(r"Research Hub\s+(.+?)\s+\(vc\d+", r.get("name", ""))
     return r.get("html_url"), apk, version.group(1) if version else None, int(vc.group(1)) if vc else None
 
+def test_artifact_url(repo: str, run_id: int, h: dict[str, str]) -> str | None:
+    artifacts = request_json(f"{GITHUB}/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100", headers=h).get("artifacts", [])
+    match = next((a for a in artifacts if a.get("name") == "research-hub-test-apk" and not a.get("expired")), None)
+    return f"https://github.com/{repo}/actions/runs/{run_id}/artifacts/{match['id']}" if match else None
+
 def test_summary(repo: str, run_id: int, h: dict[str, str], overall: str) -> str:
     jobs = request_json(f"{GITHUB}/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", headers=h).get("jobs", [])
     for job in jobs:
@@ -158,6 +167,8 @@ def main() -> int:
     run_url, number, attempt = run.get("html_url"), run.get("run_number"), run.get("run_attempt", 1)
     branch = html.escape(str(run.get("head_branch") or "desconocida"))
     commit = str(run.get("head_sha") or "")[:7]
+    test_run = is_test_run(run)
+    label = "de prueba" if test_run else ""
     if action == "in_progress":
         history = previous_durations(repo, int(run["workflow_id"]), int(run["id"]), gh)
         estimate = round(statistics.median(history)) if history else None
@@ -172,7 +183,7 @@ def main() -> int:
                 f"Finalización estimada: <b>{html.escape(eta.astimezone().strftime('%H:%M:%S'))}</b>\n"
                 f"Confianza: {confidence}")
         else: estimate_line = "Estimación: aún no hay compilaciones exitosas anteriores suficientes."
-        message = (f"🔨 <b>Research Hub — compilación iniciada</b>\nBuild #{number} · intento {attempt}\n"
+        message = (f"🔨 <b>Research Hub — compilación {label + " " if label else ""}iniciada</b>\n{"Build de prueba" if test_run else "Build"} #{number} · intento {attempt}\n"
             f"Rama: <code>{branch}</code>\nCommit: <code>{commit}</code>\n{estimate_line}\n"
             f"<a href=\"{html.escape(run_url or '', quote=True)}\">Ver ejecución en GitHub</a>")
         send_telegram(os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"], message)
@@ -184,12 +195,17 @@ def main() -> int:
         raw = run.get("conclusion") or "unknown"
         state = {"success": "Correcta", "failure": "Fallida", "timed_out": "Fallida",
                  "cancelled": "Cancelada", "skipped": "Omitida", "neutral": "Omitida"}.get(raw, "Fallida")
-        release, apk, version, vc = release_info(repo, run.get("head_sha", ""), gh) if raw == "success" else (None, None, None, None)
+        if raw == "success" and test_run:
+            release, apk, version, vc = None, test_artifact_url(repo, int(run["id"]), gh), None, None
+        elif raw == "success":
+            release, apk, version, vc = release_info(repo, run.get("head_sha", ""), gh)
+        else:
+            release, apk, version, vc = None, None, None, None
         tests = test_summary(repo, int(run["id"]), gh, raw)
         page_id = find_page(ds, int(run["id"]), int(attempt), nh)
         p = props(run, state, started, finished=finished, actual=actual, version=version,
                   version_code=vc, release_url=release, apk_url=apk, tests=tests,
-                  conclusion=f"Conclusión de GitHub Actions: {raw}.")
+                  conclusion=f"{'Compilación de prueba · ' if test_run else ''}Conclusión de GitHub Actions: {raw}.")
         upsert(ds, run, p, nh)
         delta = None
         if page_id:
@@ -202,8 +218,8 @@ def main() -> int:
         emoji = "✅" if state == "Correcta" else ("⚪" if state in ("Cancelada", "Omitida") else "❌")
         links = f"\n<a href=\"{html.escape(run_url or '', quote=True)}\">Ver ejecución</a>"
         if release: links += f" · <a href=\"{html.escape(release, quote=True)}\">Release</a>"
-        if apk: links += f" · <a href=\"{html.escape(apk, quote=True)}\">Descargar APK</a>"
-        message = (f"{emoji} <b>Research Hub — compilación finalizada</b>\nBuild #{number} · intento {attempt}\n"
+        if apk: links += f" · <a href=\"{html.escape(apk, quote=True)}\">{'Descargar Artifact APK' if test_run else 'Descargar APK'}</a>"
+        message = (f"{emoji} <b>Research Hub — compilación {label + " " if label else ""}finalizada</b>\nBuild #{number} · intento {attempt}\n"
             f"Estado: <b>{state}</b>\nDuración real: <b>{html.escape(fmt(actual))}</b>{comparison}\n"
             f"{html.escape(tests)}{links}")
         send_telegram(os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"], message)
