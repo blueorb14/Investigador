@@ -3,6 +3,7 @@
 from __future__ import annotations
 import html, json, os, re, statistics, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any
 
 NOTION = "https://api.notion.com/v1"
@@ -180,7 +181,7 @@ def main() -> int:
         upsert(ds, run, p, nh)
         if eta:
             estimate_line = (f"Estimación: <b>{html.escape(fmt(estimate))}</b>\n"
-                f"Finalización estimada: <b>{html.escape(eta.astimezone().strftime('%H:%M:%S'))}</b>\n"
+                f"Finalización estimada: <b>{html.escape(eta.astimezone(ZoneInfo("America/Chihuahua")).strftime("%H:%M:%S"))}</b>\n"
                 f"Confianza: {confidence}")
         else: estimate_line = "Estimación: aún no hay compilaciones exitosas anteriores suficientes."
         message = (f"🔨 <b>Research Hub — compilación {label + ' ' if label else ''}iniciada</b>\n{'Build de prueba' if test_run else 'Build'} #{number} · intento {attempt}\n"
