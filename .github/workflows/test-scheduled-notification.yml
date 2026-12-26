@@ -1,0 +1,45 @@
+name: Research Hub — Prueba de notificación programada
+
+run-name: "Alarma Telegram · +${{ inputs.delay_minutes }} min"
+
+on:
+  workflow_dispatch:
+    inputs:
+      delay_minutes:
+        description: "Minutos entre el aviso de programación y el aviso final (1–60)"
+        type: number
+        required: true
+        default: 3
+
+permissions:
+  contents: read
+
+concurrency:
+  group: research-hub-scheduled-notification-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  scheduled-notification:
+    name: Programar y enviar notificaciones
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Obtener el código de la rama seleccionada
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Validar sintaxis del emisor de notificaciones
+        run: python3 -m py_compile .github/scripts/scheduled_notification.py
+
+      - name: Establecer alarma y notificar por Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          INPUT_DELAY_MINUTES: ${{ inputs.delay_minutes }}
+        run: python3 .github/scripts/scheduled_notification.py
