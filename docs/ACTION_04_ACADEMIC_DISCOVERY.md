@@ -1,6 +1,6 @@
 # ACCIÓN 04 — Descubrimiento de fuentes académicas
 
-**Estado:** Documentada — pendiente de revisión y autorización de implementación por el propietario  
+**Estado:** Documentada (revisión correctiva aplicada) — pendiente de revisión y autorización de implementación por el propietario  
 **Rama prevista:** `0.3.1.x`  
 **Versión base inspeccionada:** `0.3.0.0.1` (`versionCode = 13`, `FULL_VERSION = 0.3.0.0.1.0.2026`, `IS_BETA_CHANNEL = true`)  
 **Identificador de aplicación:** `com.aistudio.researchhub.bhxkrn`  
@@ -31,9 +31,9 @@ Incorporar en Research Hub un módulo de **descubrimiento de fuentes académicas
 3. Procesar cada respuesta externa mediante un pipeline estructurado de **validación, normalización, deduplicación y clasificación transparente** antes de permitir que cualquier candidato se convierta en una fuente de investigación.
 4. Persistir los resultados descubiertos en una **tabla independiente de candidatos** mediante una migración Room **`v2 -> v3` no destructiva**, manteniendo intactas las investigaciones y fuentes ya existentes y preservando la ligereza de `ResearchDao.observeSummaryRows()`.
 5. Distinguir de forma inequívoca (en modelo de datos y en interfaz) entre:
-   - **Candidato descubierto:** metadatos reportados por Crossref u OpenAlex (no extraído ni verificado).
-   - **Fuente extraída (`EXTRACTED_ONLY`):** página descargada realmente mediante `UrlExtractor` (sujeta a sus límites y advertencias).
-   - **Fuente revisada/verificada (`USER_REVIEWED`):** solo por acción explícita del usuario; nunca de forma automática.
+   - **`DISCOVERED` (nuevo estado en `CandidateState`, tabla `academic_candidates`):** candidato descubierto, todavía sin extracción.
+   - **`EXTRACTED_ONLY` (valor existente en `VerificationStatus`):** contenido extraído, sin revisión del usuario.
+   - **`USER_REVIEWED` (valor existente en `VerificationStatus`):** revisado explícitamente por el usuario; **esto no garantiza veracidad factual**.
 6. Presentar cualquier **puntuación de relevancia** únicamente como ayuda de ordenación basada en criterios transparentes de coincidencia/metadatos, **nunca como medida de veracidad o fiabilidad factual**.
 7. Gestionar con claridad errores de red, cuotas (`HTTP 429` / `Retry-After`), respuestas parciales por proveedor y cancelaciones, permitiendo continuar con resultados de otro proveedor disponible cuando uno falle.
 8. Mantener el diseño **preparado para un futuro proxy HTTPS propio (`DEC-04`)** mediante una capa de abstracción de proveedores que permita cambiar el transporte sin reescribir dominio, persistencia ni interfaz.
@@ -57,7 +57,8 @@ En este apartado se separan explícitamente **hechos comprobados**, **evidencias
   - `SourceEntity.kt`: ya define relación `1:N` mediante clave foránea `research_id` → `researches.id` (`ON DELETE CASCADE`) e índice `research_id`, pero **no contiene metadatos para representar candidatos descubiertos** (proveedor, consulta origen, DOI, autores, año, abstract/snippet, puntaje de relevancia, estado de candidato o trazabilidad de deduplicación).
   - `ResearchDao.kt`: dispone de `observeSummaryRows()` (proyección ligera para listados) y `upsertWithSources(...)` transaccional.
 - **Modelos de dominio (`app/src/main/java/com/example/model/ResearchModels.kt`):**
-  - Ya existen `ResearchStatus`, `SourceInputType`, `SourceExtractionStatus` y `VerificationStatus` (`EXTRACTED_ONLY`, `UNVERIFIED`, `USER_REVIEWED`).
+  - Ya existen `ResearchStatus`, `SourceInputType`, `SourceExtractionStatus` y `VerificationStatus` con exactamente tres valores: `EXTRACTED_ONLY("Solo extraída (no verificada)")`, `UNVERIFIED("Sin verificar")` y `USER_REVIEWED("Revisada por usuario")`.
+  - **Compatibilidad de estados de verificación:** `VerificationStatus` **no contiene** `DISCOVERED`. Para no romper compatibilidad con registros existentes, migraciones previas ni importaciones/exportaciones `.rhub`, **no se renombra ningún valor existente de `VerificationStatus`** (se conservan `EXTRACTED_ONLY`, `UNVERIFIED` y `USER_REVIEWED`). El estado `DISCOVERED` se introduce únicamente como valor de un enum independiente (`CandidateState`) en la nueva tabla `academic_candidates`. Además, `USER_REVIEWED` representa revisión manual explícita del usuario y **no garantiza veracidad factual**.
   - `ResearchSummary` no expone contenido pesado ni permite conversión inversa a `ResearchRecord`.
 - **Pipeline de red y seguridad reutilizable (`app/src/main/java/com/example/engine/`):**
   - `NetworkSecurityGuard.kt`: ofrece `validateExternalUrl`, `hasBlockedReason`, `isBlockedHostname`, `isBlockedAddress`, `SafeDns`, `SafeRedirectInterceptor` y `findHttpsToHttpDowngrade`, bloqueando loopback, rangos privados RFC 1918, CGNAT, link-local/metadatos cloud, IPv6 ULA/documentación/transición (`::/96`, `64:ff9b:1::/48`, `2001:db8::/32`), validación de IPv4 embebida (`::ffff:0:0/96`, `64:ff9b::/96`, `2002::/16`, `2001::/32`), identificadores de zona `%` y credenciales embebidas en URL.
@@ -104,21 +105,42 @@ En este apartado se separan explícitamente **hechos comprobados**, **evidencias
 2. **Pipeline de procesamiento de candidatos:**
    - **Validación:** validar URLs y esquemas con `UrlValidator` + `NetworkSecurityGuard` antes de persistirlas como candidatos seleccionables o intentar cualquier descarga.
    - **Normalización:** limpiar parámetros de seguimiento habituales (`utm_*`, fragmentos), normalizar DOI (minúsculas, sin prefijos `https://doi.org/` o `doi:`) y normalizar título/autores/año.
-   - **Deduplicación:** agrupar coincidencias por orden de precisión: (1) DOI normalizado exacto, (2) URL canónica idéntica tras normalización, (3) similitud normalizada de título + año cuando falte DOI. Conservar trazabilidad de qué proveedor(es) reportaron cada candidato y fusionar metadatos complementarios (p. ej., abstract de un proveedor + URL/DOI de otro) sin pérdida silenciosa.
+   - **Deduplicación determinista (y prevención de falsos positivos):** aplicar reglas en orden estricto de precisión, **sin fusionar automáticamente registros dudosos**:
+     1. **Nivel 1 — DOI normalizado exacto:** coincidencia idéntica tras normalizar (`lowercase`, trim, sin prefijos `https://doi.org/`, `http://dx.doi.org/`, `doi:`). **Fusión automática segura.**
+     2. **Nivel 2 — URL canónica idéntica:** coincidencia exacta tras validar con `UrlValidator`, normalizar esquema/host a minúsculas, eliminar puerto por defecto, fragmento `#...`, barra final redundante (salvo raíz) y parámetros de seguimiento habituales (`utm_*`, `fbclid`, `gclid`). **Fusión automática segura.**
+     3. **Nivel 3 — Título normalizado + año (heurística determinista solo si no aplica Nivel 1 ni Nivel 2):**
+        - *Normalización del título:* minúsculas (`Locale.ROOT`), descomposición Unicode y eliminación de diacríticos (`NFD`), eliminación de puntuación/símbolos no alfanuméricos, colapso de espacios y recorte extremo.
+        - *Año (`publication_year`):* ambos registros deben tener año presente y **coincidir exactamente** (diferencia = `0`). Si falta el año en cualquiera o difieren, **no se fusiona automáticamente**.
+        - *Comparación y umbrales propuestos (configurables y sujetos a validación con fixtures reales):* comparación sobre tokens significativos (`length >= 2`) mediante similitud de **Jaccard** (o coincidencia exacta de título normalizado). Se propone fusión automática únicamente si el título normalizado supera una longitud mínima (descartando títulos genéricos cortos como `"editorial"`, `"preface"`, `"introduction"`, `"erratum"` o `"appendix"`) y alcanza **similitud ≥ `0.90`**.
+        - *Prevención de falsos positivos (bloqueo de fusión automática):* se **prohíbe la fusión automática** cuando: (a) existan marcadores diferenciadores conflictivos (`part 1`/`part 2`, numerales romanos distintos, `erratum`, `correction`, `corrigendum`, `addendum`, `reply`, `comment`, `supplement`, `v1`/`v2`), (b) exista contradicción clara de primer autor cuando ambos lo informen, o (c) la similitud caiga en **banda ambigua (`0.75 ≤ similitud < 0.90`)**. En estos casos se conservan ambos candidatos y se señalan como *posible duplicado* para decisión manual del usuario.
+     - En toda fusión confirmada se conserva la trazabilidad de todos los proveedores de origen y se combinan metadatos complementarios (p. ej., abstract presente solo en uno) sin pérdida silenciosa.
    - **Clasificación transparente:** calcular una **puntuación de relevancia** determinista y explicable (coincidencia de términos con título/abstract, presencia de DOI, presencia de abstract, diversidad de fuente) junto con la lista de factores aplicados. Prohibido etiquetarla o tratarla como veracidad, calidad científica probada o verificación factual.
 3. **Control de ejecución, consentimiento y parámetros pendientes (`DEC-06`):**
-   - `DiscoveryExecutionConfig`: estructura de parámetros **configurables** (máximo de consultas por sesión, máximo de candidatos por proveedor/sesión, máximo de promociones/extracciones en lote, tiempo máximo de sesión, presupuesto de bytes descargados, concurrencia). **No se fijan valores definitivos arbitrarios** en esta documentación: quedarán pendientes de calibración tras las pruebas de rendimiento exigidas por `DEC-06`.
+   - `DiscoveryExecutionConfig`: estructura de parámetros **configurables**:
+     - `maxQueriesPerSession` (máximo de consultas por sesión).
+     - `maxApiResultPagesPerProvider` (máximo de **páginas de resultados paginados** de la API por proveedor).
+     - `maxCandidatesPerProvider` / `maxCandidatesPerSession` (máximo de candidatos retenidos).
+     - `maxSourcePagesToExtract` (máximo de **páginas web destino** a extraer en lote tras selección/promoción).
+     - `maxSessionDurationMs` (tiempo máximo total de sesión).
+     - `maxDownloadBytesTotal` (presupuesto acumulado de bytes descargados).
+     - `maxConcurrency` (concurrencia máxima acotada).
+     - **No se fijan valores definitivos arbitrarios** en esta documentación: todos quedan pendientes de calibración empírica tras las pruebas de rendimiento exigidas por **`DEC-06`**.
    - Orquestador en `WorkManager` / coroutines con progreso por proveedor, respeto a `Retry-After` (sin bucles agresivos), soporte de cancelación cooperativa (`isStopped` / `call.cancel()`) y preservación de resultados parciales cuando falle un proveedor.
    - Puerta de **consentimiento explícito** antes de enviar la consulta a Crossref y/o OpenAlex, indicando claramente qué proveedores recibirán el texto de búsqueda y si se usará una clave propia de OpenAlex.
 4. **Persistencia independiente y migración Room `v2 -> v3` (`DEC-07`):**
-   - Nueva entidad/tabla independiente `academic_candidates` (con clave foránea `research_id` → `researches.id`, `ON DELETE CASCADE`, índice en `research_id` y restricciones/índices útiles para deduplicación por `research_id` + `canonical_doi` / `canonical_url`).
-   - Campos mínimos propuestos para `academic_candidates`: `id`, `research_id`, `providers_json` (o origen multi-proveedor), `query_origin`, `title`, `authors_json`, `publication_year`, `venue_or_journal`, `doi_raw`, `doi_normalized`, `candidate_url`, `canonical_url`, `abstract_snippet`, `relevance_score`, `relevance_factors_json`, `candidate_state` (`DISCOVERED`, `SELECTED`, `DISMISSED`, `PROMOTED_TO_SOURCE`), `promoted_source_id` (nullable), `discovered_at`.
+   - Nueva entidad/tabla independiente `academic_candidates` (con clave foránea `research_id` → `researches.id`, `ON DELETE CASCADE`, índice en `research_id` y restricciones/índices útiles para deduplicación por `research_id` + `doi_normalized` / `canonical_url`).
+   - Campos mínimos propuestos para `academic_candidates`: `id`, `research_id`, `providers_json` (o origen multi-proveedor), `query_origin`, `title`, `authors_json`, `publication_year`, `venue_or_journal`, `doi_raw`, `doi_normalized`, `candidate_url`, `canonical_url`, `abstract_snippet`, `relevance_score`, `relevance_factors_json`, `candidate_state` (`DISCOVERED`, `SELECTED`, `DISMISSED`, `PROMOTED_TO_SOURCE`), `possible_duplicate_of` (nullable, para casos dudosos no fusionados), `promoted_source_id` (nullable), `discovered_at`.
    - Migración explícita no destructiva **`MIGRATION_2_3`** en `ResearchDatabase` (`version = 3`), sin `fallbackToDestructiveMigration()`, preservando íntegramente `researches`, `sources` y todos sus diagnósticos/referencias.
-   - Operación explícita de **promoción** de candidato → `SourceEntity` (`ResearchSource` con `verificationStatus = UNVERIFIED` o `EXTRACTED_ONLY` solo tras extracción real con `UrlExtractor`), actualizando `promoted_source_id` y `candidate_state = PROMOTED_TO_SOURCE` de forma transaccional.
+   - Operación explícita de **promoción** de candidato → `SourceEntity` (`ResearchSource`), **sin renombrar ni alterar los valores existentes de `VerificationStatus`**: entra como `UNVERIFIED` antes de extraer, pasa a `EXTRACTED_ONLY` únicamente tras extracción real con `UrlExtractor`, y solo pasa a `USER_REVIEWED` por revisión explícita del usuario (lo cual **no garantiza veracidad factual**). En paralelo, `academic_candidates` actualiza `promoted_source_id` y `candidate_state = PROMOTED_TO_SOURCE` de forma transaccional.
    - Evolución acotada de `ResearchWorker` (o nuevo `DiscoveryWorker` independiente para no alterar el flujo mono-URL existente) para soportar extracción de múltiples fuentes seleccionadas respetando `DiscoveryExecutionConfig`, manteniendo intacto el flujo manual de una sola URL.
-5. **Seguridad y almacenamiento opcional de API key de OpenAlex:**
+5. **Seguridad y almacenamiento opcional de API key de OpenAlex (incluida recuperación tras restauración):**
    - Almacén dedicado (`OpenAlexKeyStore`) cifrado con **Android Keystore (AES-GCM)**, opcional (vacío por defecto), editable y eliminable desde Ajustes.
    - Exclusión explícita del nuevo archivo de preferencias en `res/xml/backup_rules.xml` y `res/xml/data_extraction_rules.xml`.
+   - **Recuperación segura ante restauración de backup sin clave de Android Keystore:** las claves de Android Keystore no se transfieren entre dispositivos ni se incluyen en copias de seguridad; aunque las reglas de backup excluyan las preferencias, una restauración de terceros, transferencia OEM, invalidación biométrica/seguridad del SO o corrupción podría dejar datos cifrados huérfanos sin la clave original. Si ocurre `KeyStoreException`, `UnrecoverableKeyException`, `KeyPermanentlyInvalidatedException`, `AEADBadTagException`, `GeneralSecurityException` o falta el alias/IV/ciphertext:
+     1. Capturar la excepción **sin provocar cierres forzosos ni bloquear el arranque de la aplicación**.
+     2. **Eliminar únicamente** el ciphertext/IV huérfano y el alias de Keystore inválido del almacén de OpenAlex; **nunca borrar ni alterar** la base Room (`researches`, `sources`, `academic_candidates`), imágenes locales ni archivos `.rhub`.
+     3. Degradar de forma segura el estado de OpenAlex a *"sin API key configurada"*, manteniendo plenamente operativos Crossref y la extracción manual por URL.
+     4. Mostrar un aviso claro y no sensible en Ajustes (y si el usuario ejecuta una búsqueda esperando su clave) indicando que la clave restaurada no pudo recuperarse y debe reintroducirse si desea utilizarse.
    - Extensión de `res/xml/network_security_config.xml` para forzar HTTPS en `api.crossref.org` y `api.openalex.org`.
    - Nunca imprimir la API key ni cabeceras sensibles en logs, diagnósticos, exportaciones `.rhub` ni mensajes de error.
 6. **Interfaz mínima necesaria (sin rediseño global):**
@@ -169,11 +191,11 @@ No se requiere **ninguna dependencia de producción nueva**: se reutilizan las y
 Secuencia incremental recomendada (solo ejecutable tras aprobación del propietario):
 
 1. **Contratos y modelos de dominio (`model/` y `engine/discovery/`):**
-   - Definir modelos de candidato académico (`AcademicCandidate`, `CandidateState`, `RelevanceFactor`, `AcademicProviderId`: `CROSSREF`, `OPENALEX`) y `DiscoveryExecutionConfig` (parámetros configurables sin valores definitivos hardcodeados por `DEC-06`).
+   - Definir modelos de candidato académico (`AcademicCandidate`, `CandidateState` con `DISCOVERED` sin renombrar `VerificationStatus`, `RelevanceFactor`, `AcademicProviderId`: `CROSSREF`, `OPENALEX`) y `DiscoveryExecutionConfig` (incluyendo explícitamente `maxApiResultPagesPerProvider` y `maxSourcePagesToExtract`, todos configurables sin valores definitivos hardcodeados por `DEC-06`).
    - Definir `AcademicSearchProvider`, `AcademicSearchRequest`, `AcademicSearchOutcome` (incluyendo `RateLimited(retryAfterSeconds)` y metadatos de cuota) y la abstracción de endpoint que prepare la migración futura a proxy HTTPS (`DEC-04`).
 2. **Validación, normalización, deduplicación y clasificación:**
-   - Implementar `CandidateNormalizer` (DOI, URL canónica reutilizando `UrlValidator`/`NetworkSecurityGuard`, título/autores/año).
-   - Implementar `CandidateDeduplicator` (orden DOI → URL canónica → título+año, conservando todos los proveedores de origen y fusionando metadatos faltantes).
+   - Implementar `CandidateNormalizer` (DOI, URL canónica reutilizando `UrlValidator`/`NetworkSecurityGuard`, título normalizado Unicode/sin puntuación, autores y año).
+   - Implementar `CandidateDeduplicator` (orden DOI exacto → URL canónica exacta → título normalizado + año exacto con umbral determinista y salvaguardas contra falsos positivos, marcando casos dudosos como *posible duplicado* sin fusión automática).
    - Implementar `CandidateRanker` con factores explícitos y trazables, documentando que la puntuación **no** representa veracidad.
 3. **Adaptadores de proveedores (`CrossrefSearchProvider` y `OpenAlexSearchProvider`):**
    - Construir clientes `OkHttp` con `NetworkSecurityGuard.SafeDns`, `SafeRedirectInterceptor`, prohibición de HTTP en APIs académicas y lectura acotada en streaming (reutilizando el patrón de `UrlExtractor`/`GitHubUpdateClient`).
@@ -215,14 +237,15 @@ La implementación futura de la Acción 04 solo podrá considerarse aceptada si 
 
 ### 6.3. Pipeline académico (validación, normalización, deduplicación y clasificación)
 - [ ] Ninguna URL con esquema distinto a `http`/`https`, host privado/loopback/link-local, IPv6 bloqueado o credenciales embebidas es aceptada como candidato seleccionable ni descargada.
-- [ ] La deduplicación agrupa correctamente duplicados por DOI normalizado, por URL canónica y por título+año, conservando todos los proveedores que reportaron el resultado y combinando metadatos complementarios (p. ej. abstract presente solo en uno).
+- [ ] La deduplicación agrupa correctamente duplicados exactos por DOI normalizado y URL canónica; en comparación por título+año aplica normalización determinista, coincidencia exacta de año y salvaguardas contra falsos positivos (no fusiona automáticamente títulos cortos/genéricos, diferenciadores como `part 1`/`part 2`/`erratum`, autores contradictorios ni similitudes en banda ambigua). En fusiones válidas conserva todos los proveedores y metadatos complementarios.
 - [ ] La puntuación de relevancia es determinista, incluye los factores explicables que la generaron y en ningún punto de dominio o UI se describe como medida de veracidad o verificación.
-- [ ] Un candidato promovido a `sources` queda inicialmente con estado no verificado (`UNVERIFIED` / `EXTRACTED_ONLY` solo tras extracción exitosa real).
+- [ ] Los estados de verificación distinguen explícitamente `DISCOVERED` (en `CandidateState`, sin extracción), `EXTRACTED_ONLY` (en `VerificationStatus`, extraído sin revisión del usuario) y `USER_REVIEWED` (en `VerificationStatus`, revisado manualmente por el usuario sin garantizar veracidad factual), sin renombrar los valores existentes de `VerificationStatus`.
 
 ### 6.4. Consentimiento, seguridad y manejo de claves
 - [ ] No se realiza ninguna petición de red a Crossref ni OpenAlex sin confirmación explícita del usuario en la sesión/acción correspondiente.
 - [ ] No existe ninguna API key incrustada en el código fuente, `BuildConfig`, recursos, tests ni archivos de configuración.
 - [ ] Si el usuario guarda una API key de OpenAlex, se almacena cifrada con Android Keystore (AES-GCM), se excluye de `backup_rules.xml` y `data_extraction_rules.xml`, se puede borrar en cualquier momento y jamás aparece en logs ni exportaciones `.rhub`.
+- [ ] Ante una restauración de copia de seguridad o invalidación donde existan datos cifrados huérfanos sin la clave original de Android Keystore, `OpenAlexKeyStore` se recupera de forma segura (limpia solo su entrada inválida, degrada a sin clave, avisa sin exponer datos sensibles y no provoca fallos ni pérdida de investigaciones).
 - [ ] `network_security_config.xml` exige HTTPS (`cleartextTrafficPermitted="false"`) para `api.crossref.org` y `api.openalex.org`.
 - [ ] Los clientes de descubrimiento aplican `SafeDns` y `SafeRedirectInterceptor`, protegiendo frente a SSRF, DNS rebinding y redirecciones a redes internas o degradación HTTPS→HTTP.
 
@@ -245,20 +268,21 @@ La implementación futura de la Acción 04 solo podrá considerarse aceptada si 
 | :--- | :--- |
 | **Migración e integridad Room** | Migración `v2 -> v3` desde archivo SQLite real con registros previos (verificando campos exactos de `researches` y `sources` + `extraction_diagnostics_json`); cadena `v1 -> v2 -> v3`; borrado en cascada `researches` → `academic_candidates` y `sources`; promoción transaccional candidato → `sources`. |
 | **Integración de adaptadores** | Parseo de respuestas JSON reales/fixtures de Crossref y OpenAlex (incluyendo campos opcionales ausentes, abstracts nulos o en formato invertido si aplica en OpenAlex, y paginación); lectura de cabeceras `x-rate-limit-*` y `Retry-After`; uso de API key opcional solo hacia OpenAlex. |
-| **Deduplicación y clasificación** | Casos de duplicados exactos por DOI (con distintas capitalizaciones y prefijos `https://doi.org/`), duplicados por URL con parámetros `utm_*`/fragmentos, duplicados por título+año con y sin puntuación, fusión de metadatos multi-proveedor sin pérdida y reproducibilidad/explicabilidad del `relevance_score`. |
-| **Seguridad y privacidad** | Bloqueo de URLs maliciosas devueltas por APIs simuladas (loopback, RFC 1918, `169.254.169.254`, IPv6 de transición, credenciales embebidas, redirección a IP privada); bloqueo de HTTP en APIs académicas; ausencia de red antes del consentimiento; cifrado/borrado de `OpenAlexKeyStore` y no filtración de clave en logs/diagnósticos. |
+| **Deduplicación y clasificación** | Duplicados exactos por DOI (capitalización y prefijos), URL canónica con `utm_*`/`fbclid`/`gclid`/fragmentos; título normalizado + año exacto sobre umbral; rechazo de fusión automática ante año distinto/ausente, títulos genéricos cortos, marcadores `part 1`/`part 2`/`erratum`, primer autor contradictorio y banda ambigua (`0.75 ≤ similitud < 0.90`); fusión multi-proveedor sin pérdida; reproducibilidad y explicabilidad de `relevance_score`. |
+| **Seguridad y privacidad** | Bloqueo de URLs maliciosas devueltas por APIs simuladas (loopback, RFC 1918, `169.254.169.254`, IPv6 de transición, credenciales embebidas, redirección a IP privada); bloqueo de HTTP en APIs académicas; ausencia de red antes del consentimiento; cifrado/borrado de `OpenAlexKeyStore`, no filtración de clave en logs/diagnósticos y recuperación segura ante ciphertext restaurado sin clave en Android Keystore (`AEADBadTagException` / alias ausente) preservando Room intacto. |
 | **Errores, cuotas y cancelación** | OpenAlex `429` + Crossref `200` (entrega parcial correcta); ambos en timeout/error; `401`/`403` con API key inválida; JSON malformado o respuesta truncada por límite de lectura; cancelación a mitad de ejecución preservando resultados parciales. |
 | **Rendimiento (insumo para DEC-06)** | Pruebas parametrizadas midiendo tiempo total, memoria aproximada en parseo JSON/deduplicación, tamaño de payload transferido y coste de consultas `observeSummaryRows()` al crecer el número de candidatos en Room. Documentar claramente qué métricas son de JVM/Robolectric y cuáles requieren medición física en **Moto G52** antes de fijar `DEC-06`. |
-| **Regresión y compilación** | Ejecutar `./gradlew :app:testDebugUnitTest` y `compile_applet` (`:app:assembleDebug`), confirmando `0` fallos en suites previas y nuevas. |
+| **Regresión y compilación** | Ejecutar `./gradlew :app:testDebugUnitTest :app:assembleDebug`, confirmando `0` fallos en suites previas y nuevas y compilación correcta de la APK de depuración. |
 
 ### 7.2. Entregables esperados cuando se cierre la implementación futura
 1. Código implementado conforme a la sección 3 y pruebas automatizadas en verde.
 2. Informe de implementación específico de la Acción 04 con resultados exactos de pruebas, mediciones preliminares para ayudar al propietario a fijar **`DEC-06`** y limitaciones no verificables en este entorno (p. ej. telemetría física en Moto G52).
 3. Actualización documental de arquitectura si corresponde, sin alterar `versionName`/`versionCode`/`FULL_VERSION` ni crear releases sin autorización explícita.
 
-### 7.3. Estado de entrega de **esta** tarea documental
-- Se ha creado únicamente esta especificación (`docs/ACTION_04_ACADEMIC_DISCOVERY.md`) siguiendo los ocho apartados oficiales.
-- **No se implementó código**, **no se modificó el roadmap**, **no se modificaron archivos Gradle/versiones/workflows/firma** y **no se realizaron commits, pushes, tags ni releases**.
+### 7.3. Estado de entrega e historial de publicación documental
+- Se ha actualizado únicamente esta especificación (`docs/ACTION_04_ACADEMIC_DISCOVERY.md`) siguiendo los ocho apartados oficiales.
+- **Historial de publicación (sin contradicción):** Gemini no realizó commits, pushes, tags ni releases durante la elaboración inicial del documento ni durante esta revisión correctiva; la publicación posterior del documento en el repositorio fue realizada por el propietario.
+- **Alcance respetado:** no se implementó código, no se modificó el roadmap, no se modificaron archivos Gradle/versiones/workflows/firma/manifiestos y no se inició la Acción 05.
 
 ---
 
