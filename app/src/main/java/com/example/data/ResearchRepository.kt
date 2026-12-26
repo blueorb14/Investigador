@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.model.AcademicCandidate
+import com.example.model.CandidateState
 import com.example.model.ResearchRecord
 import com.example.model.ResearchSource
 import com.example.model.ResearchStatus
@@ -7,10 +9,14 @@ import com.example.model.ResearchSummary
 import com.example.model.SourceExtractionStatus
 import com.example.model.VerificationStatus
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
-class ResearchRepository(private val dao: ResearchDao) {
+class ResearchRepository(
+    private val dao: ResearchDao,
+    private val candidateDao: AcademicCandidateDao? = null
+) {
 
     fun observeAll(): Flow<List<ResearchRecord>> =
         dao.observeAll().map { list -> list.map { it.toDomain() } }
@@ -127,5 +133,64 @@ class ResearchRepository(private val dao: ResearchDao) {
         )
         save(initialRecord)
         return initialRecord
+    }
+
+    fun observeCandidates(researchId: String): Flow<List<AcademicCandidate>> {
+        val cDao = candidateDao ?: return flowOf(emptyList())
+        return cDao.observeByResearchId(researchId).map { list -> list.map { it.toDomain() } }
+    }
+
+    suspend fun getCandidates(researchId: String): List<AcademicCandidate> {
+        val cDao = candidateDao ?: return emptyList()
+        return cDao.getByResearchId(researchId).map { it.toDomain() }
+    }
+
+    suspend fun saveDiscoveredCandidates(researchId: String, candidates: List<AcademicCandidate>) {
+        val cDao = candidateDao ?: return
+        cDao.replaceUnpromotedCandidates(
+            researchId = researchId,
+            newCandidates = candidates.map { it.copy(researchId = researchId).toEntity() }
+        )
+    }
+
+    suspend fun updateCandidateState(candidateId: String, state: CandidateState) {
+        candidateDao?.updateState(candidateId, state.name)
+    }
+
+    suspend fun deleteDismissedCandidates(researchId: String) {
+        candidateDao?.deleteDismissedByResearchId(researchId)
+    }
+
+    /**
+     * Promueve explícitamente un candidato académico a la tabla `sources`.
+     *
+     * La fuente promovida se crea siempre como [VerificationStatus.UNVERIFIED]
+     * (nunca `USER_REVIEWED` automáticamente). Solo pasará a `EXTRACTED_ONLY`
+     * tras una extracción real con `UrlExtractor`.
+     */
+    suspend fun promoteCandidateToSource(candidateId: String): ResearchSource? {
+        val cDao = candidateDao ?: return null
+        val entity = cDao.getById(candidateId) ?: return null
+        val candidate = entity.toDomain()
+        val targetUrl = candidate.canonicalUrl
+            ?: candidate.candidateUrl
+            ?: candidate.doiNormalized?.let { "https://doi.org/$it" }
+            ?: return null
+
+        val source = ResearchSource(
+            id = UUID.randomUUID().toString(),
+            researchId = candidate.researchId,
+            originalUrl = targetUrl,
+            title = candidate.title,
+            extractionStatus = SourceExtractionStatus.PENDING,
+            verificationStatus = VerificationStatus.UNVERIFIED
+        )
+        val promoted = cDao.promoteToSource(
+            candidateId = candidate.id,
+            source = source.toEntity(),
+            promotedStateName = CandidateState.PROMOTED_TO_SOURCE.name,
+            updatedAt = System.currentTimeMillis()
+        )
+        return if (promoted) source else null
     }
 }

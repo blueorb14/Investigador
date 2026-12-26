@@ -65,6 +65,8 @@ import com.example.engine.CodeLanguageDetector
 import com.example.engine.DocumentContentBlock
 import com.example.engine.DocumentImageSupport
 import com.example.io.DocumentFormatter
+import com.example.model.AcademicCandidate
+import com.example.model.AcademicProviderId
 import com.example.model.AuditDecision
 import com.example.model.ExtractedImage
 import com.example.model.ExtractionDiagnostics
@@ -75,6 +77,9 @@ import com.example.model.ResearchStatus
 import com.example.model.SourceExtractionStatus
 import com.example.model.StructuredTable
 import com.example.ui.ActiveTaskState
+import com.example.ui.DiscoveryUiState
+import com.example.ui.OpenAlexSettingsState
+import com.example.ui.components.AcademicDiscoverySection
 import com.example.ui.components.DocumentImageBlock
 import com.example.ui.components.ExtractionStatusBadge
 import com.example.ui.components.ResearchStatusBadge
@@ -107,6 +112,13 @@ fun ResearchDetailScreen(
     ) -> Unit,
     onDelete: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
+    candidates: List<AcademicCandidate> = emptyList(),
+    discoveryState: DiscoveryUiState = DiscoveryUiState(),
+    openAlexState: OpenAlexSettingsState = OpenAlexSettingsState(),
+    onStartAcademicDiscovery: (query: String, providers: Set<AcademicProviderId>) -> Unit = { _, _ -> },
+    onCancelAcademicDiscovery: () -> Unit = {},
+    onPromoteCandidate: (candidateId: String, extractAfterPromote: Boolean) -> Unit = { _, _ -> },
+    onDismissCandidate: (candidateId: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
@@ -437,6 +449,22 @@ fun ResearchDetailScreen(
                         }
                     }
                 }
+            }
+
+            // Section 2b: Descubrimiento académico (Crossref y OpenAlex)
+            item {
+                AcademicDiscoverySection(
+                    researchId = record.id,
+                    defaultQuery = record.queryDescription.ifBlank { record.title },
+                    candidates = candidates,
+                    discoveryState = discoveryState,
+                    openAlexState = openAlexState,
+                    onStartDiscoveryWithConsent = onStartAcademicDiscovery,
+                    onCancelDiscovery = onCancelAcademicDiscovery,
+                    onPromoteCandidate = onPromoteCandidate,
+                    onDismissCandidate = onDismissCandidate,
+                    onOpenUrl = onOpenUrl
+                )
             }
 
             // Section 3: Desarrollo

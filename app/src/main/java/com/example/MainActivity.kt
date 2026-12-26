@@ -70,6 +70,8 @@ fun ResearchHubApp(
     val researchSummaries by viewModel.researchSummaries.collectAsStateWithLifecycle()
     val activeTask by viewModel.activeTask.collectAsStateWithLifecycle()
     val updaterState by viewModel.updaterState.collectAsStateWithLifecycle()
+    val discoveryState by viewModel.discoveryState.collectAsStateWithLifecycle()
+    val openAlexState by viewModel.openAlexState.collectAsStateWithLifecycle()
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -260,7 +262,11 @@ fun ResearchHubApp(
                             onOpenUnknownSourcesSettings = viewModel::openUnknownSourcesSettings,
                             onRefreshInstallPermission = viewModel::refreshInstallPermissionState,
                             formatAssetSize = viewModel::formatAssetSize,
-                            onUpdateChannelChange = viewModel::setUpdateChannel
+                            onUpdateChannelChange = viewModel::setUpdateChannel,
+                            openAlexState = openAlexState,
+                            onSaveOpenAlexApiKey = viewModel::saveOpenAlexApiKey,
+                            onClearOpenAlexApiKey = viewModel::clearOpenAlexApiKey,
+                            onDismissOpenAlexRecoveryWarning = viewModel::dismissOpenAlexRecoveryWarning
                         )
                     }
 
@@ -271,6 +277,8 @@ fun ResearchHubApp(
                         val researchId = backStackEntry.arguments?.getString("researchId").orEmpty()
                         val recordState = remember(researchId) { viewModel.observeResearch(researchId) }
                         val record by recordState.collectAsStateWithLifecycle()
+                        val candidatesState = remember(researchId) { viewModel.observeCandidates(researchId) }
+                        val candidates by candidatesState.collectAsStateWithLifecycle()
 
                         ResearchDetailScreen(
                             record = record,
@@ -299,7 +307,23 @@ fun ResearchHubApp(
                                     navController.popBackStack()
                                 }
                             },
-                            onOpenUrl = viewModel::openExternalUrl
+                            onOpenUrl = viewModel::openExternalUrl,
+                            candidates = candidates,
+                            discoveryState = discoveryState,
+                            openAlexState = openAlexState,
+                            onStartAcademicDiscovery = { query, providers ->
+                                viewModel.startAcademicDiscovery(
+                                    researchId = researchId,
+                                    query = query,
+                                    enabledProviders = providers,
+                                    consentGranted = true
+                                )
+                            },
+                            onCancelAcademicDiscovery = viewModel::cancelAcademicDiscovery,
+                            onPromoteCandidate = { candidateId, extractAfter ->
+                                viewModel.promoteCandidate(candidateId, researchId, extractAfter)
+                            },
+                            onDismissCandidate = viewModel::dismissCandidate
                         )
                     }
                 }

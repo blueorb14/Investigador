@@ -11,10 +11,20 @@ import com.example.engine.ImageAssetManager
 import com.example.engine.UrlExtractor
 import com.example.engine.UrlValidationResult
 import com.example.engine.UrlValidator
+import com.example.engine.discovery.AcademicDiscoveryOrchestrator
+import com.example.engine.discovery.CrossrefSearchProvider
+import com.example.engine.discovery.OpenAlexKeyReadResult
+import com.example.engine.discovery.OpenAlexKeyStore
+import com.example.engine.discovery.OpenAlexSearchProvider
 import com.example.io.DocumentFormatter
 import com.example.io.RhubFormatManager
 import com.example.io.ShareHelper
 import com.example.io.TextImportManager
+import com.example.model.AcademicCandidate
+import com.example.model.AcademicProviderId
+import com.example.model.CandidateState
+import com.example.model.DiscoveryExecutionConfig
+import com.example.model.DiscoverySessionResult
 import com.example.model.ImageDownloadStatus
 import com.example.model.ResearchRecord
 import com.example.model.ResearchStatus
@@ -82,7 +92,19 @@ data class UpdaterUiState(
 class ResearchViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = ResearchDatabase.getInstance(application)
-    val repository = ResearchRepository(database.researchDao())
+    val repository = ResearchRepository(
+        dao = database.researchDao(),
+        candidateDao = database.academicCandidateDao()
+    )
+    private val openAlexKeyStore = OpenAlexKeyStore(application)
+    private val discoveryOrchestrator = AcademicDiscoveryOrchestrator(
+        providers = listOf(
+            CrossrefSearchProvider(),
+            OpenAlexSearchProvider(
+                apiKeyProvider = { openAlexKeyStore.getApiKeyOrNull() }
+            )
+        )
+    )
     private val extractor = UrlExtractor()
     private val rhubManager = RhubFormatManager()
     private val textImportManager = TextImportManager(rhubManager)
@@ -110,6 +132,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
         )
 
     private val extractionJobs = mutableMapOf<String, Job>()
+    private var discoveryJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var updateCheckJob: Job? = null
 
@@ -141,17 +164,41 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     )
     val updaterState: StateFlow<UpdaterUiState> = _updaterState.asStateFlow()
 
+    private val _discoveryState = MutableStateFlow(DiscoveryUiState())
+    val discoveryState: StateFlow<DiscoveryUiState> = _discoveryState.asStateFlow()
+
+    private val _openAlexState = MutableStateFlow(OpenAlexSettingsState())
+    val openAlexState: StateFlow<OpenAlexSettingsState> = _openAlexState.asStateFlow()
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             // Limpiar cualquier credencial heredada de versiones anteriores
             if (tokenStore.hasToken()) {
                 tokenStore.clearToken()
             }
+            refreshOpenAlexKeyStateInternal()
             apkDownloader.cleanupOldUpdates()
             imageAssetManager.cleanupTempFiles()
         }
         if (updatePreferences.shouldAutoCheck()) {
             checkForUpdates(isManual = false)
+        }
+    }
+
+    private fun refreshOpenAlexKeyStateInternal() {
+        when (val readResult = openAlexKeyStore.readApiKey()) {
+            is OpenAlexKeyReadResult.Present -> {
+                _openAlexState.value = OpenAlexSettingsState(hasApiKey = true, recoveryWarning = null)
+            }
+            OpenAlexKeyReadResult.Absent -> {
+                _openAlexState.value = OpenAlexSettingsState(hasApiKey = false, recoveryWarning = null)
+            }
+            is OpenAlexKeyReadResult.RecoveredCorrupted -> {
+                _openAlexState.value = OpenAlexSettingsState(
+                    hasApiKey = false,
+                    recoveryWarning = readResult.userMessage
+                )
+            }
         }
     }
 
@@ -172,6 +219,221 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                 started = SharingStarted.WhileSubscribed(5_000),
                 initialValue = null
             )
+
+    fun observeCandidates(researchId: String): StateFlow<List<AcademicCandidate>> =
+        repository.observeCandidates(researchId)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = emptyList()
+            )
+
+    fun saveOpenAlexApiKey(rawKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = openAlexKeyStore.saveApiKey(rawKey)
+            refreshOpenAlexKeyStateInternal()
+            emitMessage(
+                when {
+                    rawKey.trim().isEmpty() -> "API key de OpenAlex eliminada."
+                    saved -> "API key de OpenAlex guardada y cifrada en este dispositivo."
+                    else -> "No se pudo cifrar la API key en Android Keystore."
+                }
+            )
+        }
+    }
+
+    fun clearOpenAlexApiKey() {
+        viewModelScope.launch(Dispatchers.IO) {
+            openAlexKeyStore.clearApiKey()
+            refreshOpenAlexKeyStateInternal()
+            emitMessage("API key de OpenAlex eliminada.")
+        }
+    }
+
+    fun dismissOpenAlexRecoveryWarning() {
+        viewModelScope.launch(Dispatchers.IO) {
+            openAlexKeyStore.dismissRecoveryWarning()
+            refreshOpenAlexKeyStateInternal()
+        }
+    }
+
+    fun startAcademicDiscovery(
+        researchId: String,
+        query: String,
+        enabledProviders: Set<AcademicProviderId>,
+        consentGranted: Boolean,
+        config: DiscoveryExecutionConfig = _discoveryState.value.activeConfig
+    ) {
+        if (!consentGranted) {
+            emitMessage("Se requiere consentimiento explícito antes de consultar proveedores externos.")
+            return
+        }
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty() || enabledProviders.isEmpty()) {
+            emitMessage("Indica una consulta académica y selecciona al menos un proveedor.")
+            return
+        }
+
+        discoveryJob?.cancel()
+        _discoveryState.update {
+            it.copy(
+                activeResearchId = researchId,
+                isSearching = true,
+                progressLabel = "Iniciando búsqueda académica…",
+                lastQuery = cleanQuery,
+                lastSummaries = emptyList(),
+                lastStoppedReason = null,
+                activeConfig = config
+            )
+        }
+
+        discoveryJob = viewModelScope.launch {
+            try {
+                // Asegurar lectura/recuperación segura de clave antes de lanzar consulta
+                withContext(Dispatchers.IO) { refreshOpenAlexKeyStateInternal() }
+                val outcome = discoveryOrchestrator.discover(
+                    researchId = researchId,
+                    query = cleanQuery,
+                    enabledProviders = enabledProviders,
+                    consentGranted = true,
+                    config = config,
+                    onProviderProgress = { _, label ->
+                        _discoveryState.update { prev ->
+                            if (prev.activeResearchId == researchId) prev.copy(progressLabel = label) else prev
+                        }
+                    }
+                )
+
+                when (outcome) {
+                    DiscoverySessionResult.ConsentRequired -> {
+                        emitMessage("Se requiere consentimiento explícito antes de consultar proveedores externos.")
+                    }
+                    is DiscoverySessionResult.Completed -> {
+                        repository.saveDiscoveredCandidates(researchId, outcome.candidates)
+                        _discoveryState.update { prev ->
+                            prev.copy(
+                                isSearching = false,
+                                progressLabel = "",
+                                lastSummaries = outcome.providerSummaries,
+                                lastStoppedReason = outcome.stoppedByConfigReason,
+                                lastMergedDuplicatesCount = outcome.mergedDuplicatesCount,
+                                lastAmbiguousDuplicatesCount = outcome.ambiguousDuplicatesCount,
+                                lastElapsedMs = outcome.elapsedMs,
+                                lastBytesReceived = outcome.totalBytesReceived
+                            )
+                        }
+                        val hadErrors = outcome.providerSummaries.any { it.errorMessage != null }
+                        emitMessage(
+                            when {
+                                outcome.wasCancelled -> "Búsqueda cancelada. Se conservaron ${outcome.candidates.size} candidatos."
+                                hadErrors -> "Búsqueda completada con resultados parciales (${outcome.candidates.size} candidatos)."
+                                else -> "Se descubrieron ${outcome.candidates.size} candidatos académicos (sin extraer ni verificar)."
+                            }
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                _discoveryState.update { it.copy(isSearching = false, progressLabel = "") }
+                emitMessage("Búsqueda académica cancelada.")
+            } finally {
+                _discoveryState.update { prev ->
+                    if (prev.activeResearchId == researchId) prev.copy(isSearching = false) else prev
+                }
+                discoveryJob = null
+            }
+        }
+    }
+
+    fun cancelAcademicDiscovery() {
+        discoveryJob?.cancel()
+    }
+
+    fun promoteCandidate(candidateId: String, researchId: String, extractAfterPromote: Boolean) {
+        viewModelScope.launch {
+            val source = repository.promoteCandidateToSource(candidateId)
+            if (source == null) {
+                emitMessage("No se pudo promover el candidato (ya fue promovido o no tiene URL/DOI válido).")
+                return@launch
+            }
+            if (extractAfterPromote) {
+                emitMessage("Candidato promovido. Iniciando extracción de contenido…")
+                extractSpecificSource(researchId, source.id)
+            } else {
+                emitMessage("Candidato promovido a fuente (sin extraer ni verificar).")
+            }
+        }
+    }
+
+    fun dismissCandidate(candidateId: String) {
+        viewModelScope.launch {
+            repository.updateCandidateState(candidateId, CandidateState.DISMISSED)
+            emitMessage("Candidato descartado.")
+        }
+    }
+
+    fun extractSpecificSource(researchId: String, sourceId: String) {
+        val jobKey = "$researchId:$sourceId"
+        extractionJobs[jobKey]?.cancel()
+        val job = viewModelScope.launch {
+            val current = repository.getById(researchId) ?: return@launch
+            val target = current.sources.firstOrNull { it.id == sourceId } ?: return@launch
+
+            _activeTask.value = ActiveTaskState(
+                researchId = researchId,
+                title = target.title.ifBlank { current.title },
+                progressPercent = 10,
+                stepLabel = "Extrayendo fuente promovida…"
+            )
+            try {
+                val result = extractor.extract(target.originalUrl) { pct, step ->
+                    _activeTask.update { prev ->
+                        if (prev?.researchId == researchId) {
+                            prev.copy(progressPercent = pct, stepLabel = step)
+                        } else {
+                            prev
+                        }
+                    }
+                }
+                val latest = repository.getById(researchId) ?: return@launch
+                val updatedSource = target.copy(
+                    finalUrl = result.finalUrl,
+                    title = result.title.ifBlank { target.title },
+                    consultedAt = result.consultedAt,
+                    httpStatusCode = result.httpStatusCode,
+                    extractedContent = result.extractedText,
+                    extractionStatus = result.status,
+                    verificationStatus = if (result.status == SourceExtractionStatus.EXTRACTED) {
+                        VerificationStatus.EXTRACTED_ONLY
+                    } else {
+                        VerificationStatus.UNVERIFIED
+                    },
+                    errorDetail = result.errorDetail,
+                    contentMimeType = result.contentMimeType,
+                    diagnostics = result.diagnostics
+                )
+                val updatedSources = latest.sources.map { if (it.id == sourceId) updatedSource else it }
+                repository.save(
+                    latest.copy(
+                        updatedAt = System.currentTimeMillis(),
+                        sources = updatedSources
+                    )
+                )
+                emitMessage(
+                    if (result.status == SourceExtractionStatus.EXTRACTED) {
+                        "Fuente extraída y guardada (solo extraída, no verificada)."
+                    } else {
+                        "No se pudo extraer la fuente: ${result.errorDetail ?: result.status.label}"
+                    }
+                )
+            } finally {
+                extractionJobs.remove(jobKey)
+                if (_activeTask.value?.researchId == researchId) {
+                    _activeTask.value = null
+                }
+            }
+        }
+        extractionJobs[jobKey] = job
+    }
 
     fun createAndOptionallyExtract(
         queryDescription: String,
@@ -848,6 +1110,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         extractionJobs.values.forEach { it.cancel() }
+        discoveryJob?.cancel()
         updateDownloadJob?.cancel()
         updateCheckJob?.cancel()
         super.onCleared()

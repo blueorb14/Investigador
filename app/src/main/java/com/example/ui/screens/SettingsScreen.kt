@@ -33,21 +33,28 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.AppInfo
 import com.example.io.DocumentFormatter
+import com.example.ui.OpenAlexSettingsState
 import com.example.ui.UpdaterUiState
 import com.example.updater.AvailableReleaseInfo
 import com.example.updater.UpdateChannel
@@ -68,6 +75,10 @@ fun SettingsScreen(
     onRefreshInstallPermission: () -> Unit,
     formatAssetSize: (Long?) -> String,
     onUpdateChannelChange: (UpdateChannel) -> Unit = {},
+    openAlexState: OpenAlexSettingsState = OpenAlexSettingsState(),
+    onSaveOpenAlexApiKey: (String) -> Unit = {},
+    onClearOpenAlexApiKey: () -> Unit = {},
+    onDismissOpenAlexRecoveryWarning: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -168,6 +179,16 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
+        // Descubrimiento académico: API key opcional de OpenAlex
+        item {
+            OpenAlexKeyCard(
+                state = openAlexState,
+                onSave = onSaveOpenAlexApiKey,
+                onClear = onClearOpenAlexApiKey,
+                onDismissWarning = onDismissOpenAlexRecoveryWarning
+            )
         }
 
         // Actualizaciones integradas sin configuración manual ni tokens
@@ -732,5 +753,102 @@ private fun InfoRow(label: String, value: String) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
+    }
+}
+
+@Composable
+private fun OpenAlexKeyCard(
+    state: OpenAlexSettingsState,
+    onSave: (String) -> Unit,
+    onClear: () -> Unit,
+    onDismissWarning: () -> Unit
+) {
+    var draftKey by remember { mutableStateOf("") }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("openalex_settings_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Descubrimiento académico (OpenAlex)",
+                style = MaterialTheme.typography.titleLarge
+            )
+            Text(
+                text = if (state.hasApiKey) {
+                    "Estado: API key propia guardada y cifrada con Android Keystore."
+                } else {
+                    "Estado: Sin API key configurada (opcional; se envía solo a OpenAlex por HTTPS)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (!state.recoveryWarning.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = state.recoveryWarning,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        TextButton(
+                            onClick = onDismissWarning,
+                            modifier = Modifier.testTag("dismiss_openalex_recovery_warning_button")
+                        ) {
+                            Text("Entendido")
+                        }
+                    }
+                }
+            }
+            OutlinedTextField(
+                value = draftKey,
+                onValueChange = { draftKey = it },
+                label = { Text("API key propia de OpenAlex (opcional)") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("openalex_api_key_input")
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Button(
+                    onClick = {
+                        onSave(draftKey)
+                        draftKey = ""
+                    },
+                    enabled = draftKey.trim().isNotEmpty(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("save_openalex_api_key_button")
+                ) {
+                    Text("Guardar clave")
+                }
+                if (state.hasApiKey) {
+                    OutlinedButton(
+                        onClick = onClear,
+                        modifier = Modifier.testTag("clear_openalex_api_key_button")
+                    ) {
+                        Text("Eliminar")
+                    }
+                }
+            }
+        }
     }
 }
