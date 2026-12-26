@@ -1423,6 +1423,8 @@ object StructuredContentParser {
     }
 
     private fun resolveRelativeUrl(baseUrl: String, rawHref: String): String {
+        val resolved = DocumentImageSupport.resolveUrl(baseUrl, rawHref)
+        if (resolved.isNotEmpty()) return resolved
         return try {
             URI(baseUrl).resolve(rawHref).toString()
         } catch (_: Exception) {

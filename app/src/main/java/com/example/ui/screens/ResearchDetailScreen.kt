@@ -1,10 +1,7 @@
 package com.example.ui.screens
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,7 +9,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,10 +26,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
@@ -59,38 +53,34 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.CodeLanguageDetector
+import com.example.engine.DocumentContentBlock
+import com.example.engine.DocumentImageSupport
 import com.example.io.DocumentFormatter
 import com.example.model.AuditDecision
 import com.example.model.ExtractedImage
 import com.example.model.ExtractionDiagnostics
-import com.example.model.ImageDownloadStatus
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.model.ResearchRecord
 import com.example.model.ResearchSource
 import com.example.model.ResearchStatus
+import com.example.model.SourceExtractionStatus
 import com.example.model.StructuredTable
 import com.example.ui.ActiveTaskState
+import com.example.ui.components.DocumentImageBlock
 import com.example.ui.components.ExtractionStatusBadge
 import com.example.ui.components.ResearchStatusBadge
 import com.example.ui.components.StructuredTableView
 import com.example.ui.components.VerificationBadge
 import com.example.ui.components.parseMarkdownTable
-import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -457,24 +447,46 @@ fun ResearchDetailScreen(
                 val allTables = remember(record.sources) {
                     record.sources.flatMap { it.diagnostics?.extractedTables.orEmpty() }
                 }
-                DevelopmentSectionCard(
-                    body = record.development.ifBlank {
+                val primaryBaseUrl = remember(record.sources) {
+                    record.sources.firstOrNull()?.let { src ->
+                        src.finalUrl?.takeIf { it.isNotBlank() } ?: src.originalUrl.takeIf { it.isNotBlank() }
+                    }
+                }
+                val developmentBody = remember(record.development, record.sources) {
+                    record.development.ifBlank {
+                        record.sources
+                            .filter { it.extractionStatus == SourceExtractionStatus.EXTRACTED && it.extractedContent.isNotBlank() }
+                            .joinToString("\n\n") { it.extractedContent }
+                    }.ifBlank {
                         "Sin contenido extraído disponible para el desarrollo."
-                    },
+                    }
+                }
+                DevelopmentSectionCard(
+                    body = developmentBody,
                     sourceImages = allImages,
                     sourceTables = allTables,
+                    baseUrl = primaryBaseUrl,
                     onOpenUrl = onOpenUrl
                 )
             }
 
             // Section 4: Material complementario
             item {
-                DocumentSectionCard(
-                    number = "4",
-                    title = "Material complementario",
+                val allImages = remember(record.sources) {
+                    record.sources.flatMap { it.diagnostics?.extractedImages.orEmpty() }
+                }
+                val primaryBaseUrl = remember(record.sources) {
+                    record.sources.firstOrNull()?.let { src ->
+                        src.finalUrl?.takeIf { it.isNotBlank() } ?: src.originalUrl.takeIf { it.isNotBlank() }
+                    }
+                }
+                SupplementarySectionCard(
                     body = record.supplementaryMaterial.ifBlank {
                         "No se recuperó material complementario adicional."
-                    }
+                    },
+                    sourceImages = allImages,
+                    baseUrl = primaryBaseUrl,
+                    onOpenUrl = onOpenUrl
                 )
             }
 
@@ -852,280 +864,125 @@ private fun DiagnosticsSummaryPanel(
     }
 }
 
-private sealed class ContentBlock {
-    data class Heading(val level: Int, val text: String) : ContentBlock()
-    data class Code(val language: String, val code: String) : ContentBlock()
-    data class TableBlock(val lines: List<String>) : ContentBlock()
-    data class ImageBlock(val alt: String, val reference: String) : ContentBlock()
-    data class Paragraph(val text: String) : ContentBlock()
-}
-
-private val INLINE_IMAGE_REGEX = Regex("^!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)$")
-
-private fun splitStructuredBlocks(markdown: String): List<ContentBlock> {
-    val result = mutableListOf<ContentBlock>()
-    val lines = markdown.lines()
-    var i = 0
-    val paraBuffer = mutableListOf<String>()
-
-    fun flushPara() {
-        val text = paraBuffer.joinToString("\n").trim()
-        if (text.isNotEmpty()) {
-            result.add(ContentBlock.Paragraph(text))
-        }
-        paraBuffer.clear()
-    }
-
-    while (i < lines.size) {
-        val line = lines[i]
-        val trimmed = line.trim()
-        val imgMatch = INLINE_IMAGE_REGEX.matchEntire(trimmed)
-        when {
-            trimmed.startsWith("```") -> {
-                flushPara()
-                val lang = trimmed.removePrefix("```").trim()
-                val codeLines = mutableListOf<String>()
-                i++
-                while (i < lines.size && !lines[i].trim().startsWith("```")) {
-                    codeLines.add(lines[i])
-                    i++
-                }
-                result.add(ContentBlock.Code(lang, codeLines.joinToString("\n")))
-            }
-            imgMatch != null -> {
-                flushPara()
-                result.add(
-                    ContentBlock.ImageBlock(
-                        alt = imgMatch.groupValues[1].trim(),
-                        reference = imgMatch.groupValues[2].trim()
-                    )
-                )
-            }
-            trimmed.startsWith("|") && trimmed.endsWith("|") -> {
-                flushPara()
-                val tableLines = mutableListOf<String>()
-                while (i < lines.size && lines[i].trim().startsWith("|")) {
-                    tableLines.add(lines[i].trim())
-                    i++
-                }
-                result.add(ContentBlock.TableBlock(tableLines))
-                continue
-            }
-            trimmed.startsWith("#### ") -> {
-                flushPara()
-                result.add(ContentBlock.Heading(4, trimmed.removePrefix("#### ").trim()))
-            }
-            trimmed.startsWith("### ") -> {
-                flushPara()
-                result.add(ContentBlock.Heading(3, trimmed.removePrefix("### ").trim()))
-            }
-            trimmed.startsWith("## ") -> {
-                flushPara()
-                result.add(ContentBlock.Heading(2, trimmed.removePrefix("## ").trim()))
-            }
-            trimmed.isEmpty() -> flushPara()
-            else -> paraBuffer.add(line)
-        }
-        i++
-    }
-    flushPara()
-    return result
-}
-
-private fun resolveImageForBlock(
-    reference: String,
-    sourceImages: List<ExtractedImage>
-): ExtractedImage? {
-    if (reference.startsWith(DocumentFormatter.RHUB_IMAGE_SCHEME)) {
-        val id = reference.removePrefix(DocumentFormatter.RHUB_IMAGE_SCHEME)
-        return sourceImages.firstOrNull { it.id == id }
-    }
-    return sourceImages.firstOrNull { it.url == reference }
-}
-
-private sealed class LocalBitmapState {
-    data object Loading : LocalBitmapState()
-    data class Ready(val bitmap: ImageBitmap) : LocalBitmapState()
-    data object Failed : LocalBitmapState()
-}
-
-private fun decodeSampledImageBitmap(path: String, maxDimensionPx: Int = 1024): ImageBitmap? {
-    val file = File(path)
-    if (!file.isFile || file.length() <= 0L) return null
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(file.absolutePath, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-    var inSampleSize = 1
-    while (bounds.outWidth / inSampleSize > maxDimensionPx || bounds.outHeight / inSampleSize > maxDimensionPx) {
-        inSampleSize *= 2
-    }
-    val decodeOptions = BitmapFactory.Options().apply {
-        this.inSampleSize = inSampleSize
-    }
-    return BitmapFactory.decodeFile(file.absolutePath, decodeOptions)?.asImageBitmap()
-}
-
 @Composable
-private fun ImageDocumentBlock(
-    image: ExtractedImage?,
-    fallbackAlt: String,
-    fallbackRef: String,
-    onOpenUrl: (String) -> Unit
+private fun SupplementarySectionCard(
+    body: String,
+    sourceImages: List<ExtractedImage> = emptyList(),
+    baseUrl: String? = null,
+    onOpenUrl: (String) -> Unit = {}
 ) {
-    val titleText = image?.alt?.takeIf { it.isNotBlank() }
-        ?: image?.caption?.takeIf { it.isNotBlank() }
-        ?: fallbackAlt.takeIf { it.isNotBlank() }
-        ?: "Imagen sin texto alternativo"
-    val targetUrl = image?.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-        ?: fallbackRef.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-    val localPath = image?.localPath?.takeIf { it.isNotBlank() }
+    val blocks = remember(body) { DocumentImageSupport.splitStructuredBlocks(body) }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.medium,
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("document_image_block")
+        shape = MaterialTheme.shapes.large
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (localPath != null && image.downloadStatus == ImageDownloadStatus.DOWNLOADED) {
-                val bitmapState by produceState<LocalBitmapState>(
-                    initialValue = LocalBitmapState.Loading,
-                    key1 = localPath
-                ) {
-                    value = withContext(Dispatchers.IO) {
-                        runCatching { decodeSampledImageBitmap(localPath) }
-                            .getOrNull()
-                            ?.let { LocalBitmapState.Ready(it) }
-                            ?: LocalBitmapState.Failed
-                    }
-                }
-                when (val state = bitmapState) {
-                    LocalBitmapState.Loading -> Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        LinearProgressIndicator(modifier = Modifier.width(120.dp))
-                    }
-                    is LocalBitmapState.Ready -> Image(
-                        bitmap = state.bitmap,
-                        contentDescription = titleText,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 64.dp, max = 360.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .testTag("document_image_rendered")
-                    )
-                    LocalBitmapState.Failed -> Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.BrokenImage,
-                            contentDescription = "Imagen local ilegible",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "El archivo local descargado no pudo decodificarse como imagen.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Icon(
-                        imageVector = if (image?.downloadStatus == ImageDownloadStatus.FAILED) {
-                            Icons.Outlined.BrokenImage
-                        } else {
-                            Icons.Outlined.Image
+            SectionHeading(number = "4", title = "Material complementario")
+            blocks.forEach { block ->
+                when (block) {
+                    is DocumentContentBlock.Heading -> Text(
+                        text = block.text,
+                        style = when (block.level) {
+                            2 -> MaterialTheme.typography.titleLarge
+                            3 -> MaterialTheme.typography.titleMedium
+                            else -> MaterialTheme.typography.titleSmall
                         },
-                        contentDescription = image?.downloadStatus?.label ?: "Imagen no descargada",
-                        tint = if (image?.downloadStatus == ImageDownloadStatus.FAILED) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(22.dp)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = image?.downloadStatus?.label ?: "Imagen no disponible localmente",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (image?.downloadStatus == ImageDownloadStatus.FAILED) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.secondary
+                    is DocumentContentBlock.ImageBlock -> DocumentImageBlock(
+                        image = DocumentImageSupport.resolveImageForBlock(block.reference, sourceImages, baseUrl),
+                        fallbackAlt = block.alt,
+                        fallbackRef = block.reference,
+                        baseUrl = baseUrl,
+                        onOpenUrl = onOpenUrl
+                    )
+                    is DocumentContentBlock.Paragraph -> {
+                        block.text.lines().forEach { line ->
+                            val imageRow = DocumentImageSupport.parseSupplementaryImageLine(line)
+                            if (imageRow != null) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = MaterialTheme.shapes.small,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = imageRow.description,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = imageRow.statusLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (imageRow.url != null) {
+                                            IconButton(
+                                                onClick = { onOpenUrl(imageRow.url) },
+                                                modifier = Modifier.testTag("supplementary_open_image_url_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.OpenInBrowser,
+                                                    contentDescription = "Abrir imagen original",
+                                                    modifier = Modifier.size(18.dp),
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (line.isNotBlank()) {
+                                Text(
+                                    text = line,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
-                        )
-                        val detail = image?.errorReason ?: if (localPath == null) {
-                            "No existe archivo local guardado para esta imagen."
-                        } else null
-                        if (!detail.isNullOrBlank()) {
+                        }
+                    }
+                    is DocumentContentBlock.Code -> Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = detail,
-                                style = MaterialTheme.typography.bodySmall,
+                                text = CodeLanguageDetector.displayLabel(block.language).uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = block.code,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.horizontalScroll(rememberScrollState())
                             )
                         }
                     }
-                }
-            }
-
-            Text(
-                text = titleText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (image != null) {
-                val metaParts = buildList {
-                    if (image.sourceType == "picture") add("<picture>")
-                    if (image.isSvg) add("SVG")
-                    if (image.isLazyLoaded) add("carga diferida")
-                    if (image.width != null && image.height != null) add("${image.width}×${image.height} px")
-                    image.mimeType?.let { add(it) }
-                    image.byteSize?.let { add("${(it / 1024).coerceAtLeast(1)} KB") }
-                    if (!image.hasAltText && image.caption.isNullOrBlank()) add("sin alt")
-                }
-                if (metaParts.isNotEmpty()) {
-                    Text(
-                        text = metaParts.joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (!image.caption.isNullOrBlank() && image.caption != titleText) {
-                    Text(
-                        text = "Pie: ${image.caption}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            if (targetUrl != null) {
-                TextButton(
-                    onClick = { onOpenUrl(targetUrl) },
-                    modifier = Modifier.testTag("open_image_url_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.OpenInBrowser,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Abrir imagen original")
+                    is DocumentContentBlock.TableBlock -> {
+                        val structured = remember(block.lines) { parseMarkdownTable(block.lines) }
+                        StructuredTableView(table = structured)
+                    }
                 }
             }
         }
@@ -1137,19 +994,22 @@ private fun DevelopmentSectionCard(
     body: String,
     sourceImages: List<ExtractedImage> = emptyList(),
     sourceTables: List<StructuredTable> = emptyList(),
+    baseUrl: String? = null,
     onOpenUrl: (String) -> Unit = {}
 ) {
-    val blocks = remember(body) { splitStructuredBlocks(body) }
-    val referencedIds = remember(blocks, sourceImages) {
-        blocks.filterIsInstance<ContentBlock.ImageBlock>()
-            .mapNotNull { resolveImageForBlock(it.reference, sourceImages)?.let { img -> img.id.ifBlank { img.url } } }
+    val blocks = remember(body) { DocumentImageSupport.splitStructuredBlocks(body) }
+    val referencedKeys = remember(blocks, sourceImages, baseUrl) {
+        blocks.filterIsInstance<DocumentContentBlock.ImageBlock>()
+            .mapNotNull { block ->
+                DocumentImageSupport.resolveImageForBlock(block.reference, sourceImages, baseUrl)
+                    ?.let(DocumentImageSupport::imageDedupKey)
+            }
             .toSet()
     }
-    val extraImages = remember(sourceImages, referencedIds) {
-        sourceImages.filter { img ->
-            val key = img.id.ifBlank { img.url }
-            key !in referencedIds
-        }
+    val extraImages = remember(sourceImages, referencedKeys) {
+        sourceImages
+            .filter { DocumentImageSupport.imageDedupKey(it) !in referencedKeys }
+            .distinctBy(DocumentImageSupport::imageDedupKey)
     }
 
     Card(
@@ -1171,7 +1031,7 @@ private fun DevelopmentSectionCard(
             var tableCursor = 0
             blocks.forEach { block ->
                 when (block) {
-                    is ContentBlock.Heading -> Text(
+                    is DocumentContentBlock.Heading -> Text(
                         text = block.text,
                         style = when (block.level) {
                             2 -> MaterialTheme.typography.titleLarge
@@ -1180,13 +1040,14 @@ private fun DevelopmentSectionCard(
                         },
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    is ContentBlock.ImageBlock -> ImageDocumentBlock(
-                        image = resolveImageForBlock(block.reference, sourceImages),
+                    is DocumentContentBlock.ImageBlock -> DocumentImageBlock(
+                        image = DocumentImageSupport.resolveImageForBlock(block.reference, sourceImages, baseUrl),
                         fallbackAlt = block.alt,
                         fallbackRef = block.reference,
+                        baseUrl = baseUrl,
                         onOpenUrl = onOpenUrl
                     )
-                    is ContentBlock.Code -> Surface(
+                    is DocumentContentBlock.Code -> Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1213,13 +1074,13 @@ private fun DevelopmentSectionCard(
                             )
                         }
                     }
-                    is ContentBlock.TableBlock -> {
+                    is DocumentContentBlock.TableBlock -> {
                         val structured = sourceTables.getOrNull(tableCursor)
                             ?: remember(block.lines) { parseMarkdownTable(block.lines) }
                         tableCursor++
                         StructuredTableView(table = structured)
                     }
-                    is ContentBlock.Paragraph -> Text(
+                    is DocumentContentBlock.Paragraph -> Text(
                         text = block.text,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
@@ -1234,10 +1095,11 @@ private fun DevelopmentSectionCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 extraImages.forEach { img ->
-                    ImageDocumentBlock(
+                    DocumentImageBlock(
                         image = img,
                         fallbackAlt = img.alt,
                         fallbackRef = img.url,
+                        baseUrl = baseUrl,
                         onOpenUrl = onOpenUrl
                     )
                 }

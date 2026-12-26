@@ -72,13 +72,22 @@ class ImageAssetManager(
                 )
             }
 
-            // Reutilizar archivo local solo si permanece dentro de researchDir (previene rutas arbitrarias)
+            // Reutilizar archivo local solo si permanece dentro de researchDir y supera validación de firma gráfica
             val existingLocal = img.localPath?.let { File(it) }
-            if (existingLocal != null && isInsideDirectory(existingLocal, researchDir) &&
-                existingLocal.isFile && existingLocal.length() > 0L
+            val existingMagic = if (
+                existingLocal != null &&
+                isInsideDirectory(existingLocal, researchDir) &&
+                existingLocal.isFile &&
+                existingLocal.length() > 0L
             ) {
+                hasValidImageMagic(existingLocal)
+            } else {
+                null
+            }
+            if (existingLocal != null && existingMagic != null) {
                 totalStoredBytes += existingLocal.length()
                 val kept = img.copy(
+                    mimeType = existingMagic.mimeType,
                     downloadStatus = ImageDownloadStatus.DOWNLOADED,
                     byteSize = existingLocal.length(),
                     errorReason = null
@@ -226,21 +235,6 @@ class ImageAssetManager(
 
     internal data class ImageMagic(val mimeType: String, val extension: String)
 
-    private fun readLimitedBytes(stream: InputStream, maxBytes: Long): Pair<ByteArray, Boolean> {
-        val buffer = ByteArray(8 * 1024)
-        val out = ByteArrayOutputStream()
-        var total = 0L
-        while (total < maxBytes) {
-            val remaining = minOf(buffer.size.toLong(), maxBytes - total).toInt()
-            val read = stream.read(buffer, 0, remaining)
-            if (read == -1) break
-            out.write(buffer, 0, read)
-            total += read
-        }
-        val exceeded = if (total >= maxBytes) stream.read() != -1 else false
-        return out.toByteArray() to exceeded
-    }
-
     companion object {
         const val MAX_IMAGE_BYTES = 3L * 1024L * 1024L // 3 MB
         const val MAX_TOTAL_IMAGES_BYTES = 12L * 1024L * 1024L // 12 MB
@@ -255,6 +249,31 @@ class ImageAssetManager(
             "image/bmp",
             "image/x-ms-bmp"
         )
+
+        internal fun readLimitedBytes(stream: InputStream, maxBytes: Long): Pair<ByteArray, Boolean> {
+            val buffer = ByteArray(8 * 1024)
+            val out = ByteArrayOutputStream()
+            var total = 0L
+            while (total < maxBytes) {
+                val remaining = minOf(buffer.size.toLong(), maxBytes - total).toInt()
+                val read = stream.read(buffer, 0, remaining)
+                if (read == -1) break
+                out.write(buffer, 0, read)
+                total += read
+            }
+            val exceeded = if (total >= maxBytes) stream.read() != -1 else false
+            return out.toByteArray() to exceeded
+        }
+
+        internal fun hasValidImageMagic(file: File): ImageMagic? = try {
+            file.inputStream().use { stream ->
+                val header = ByteArray(16)
+                val read = stream.read(header)
+                if (read <= 0) null else detectImageMagic(header.copyOf(read))
+            }
+        } catch (_: Exception) {
+            null
+        }
 
         fun isInsideDirectory(file: File, directory: File): Boolean = try {
             val dirPath = directory.canonicalFile.toPath()
