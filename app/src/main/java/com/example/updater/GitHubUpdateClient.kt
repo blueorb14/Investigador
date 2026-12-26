@@ -18,7 +18,8 @@ data class ParsedReleaseMetadata(
     val apkSha256: String? = null,
     val versionCode: Int? = null,
     val applicationId: String? = null,
-    val certSha256: String? = null
+    val certSha256: String? = null,
+    val metadataValidationError: String? = null
 )
 
 /**
@@ -31,14 +32,87 @@ object ReleaseMetadataParser {
     private val VERSION_CODE_REGEX = Regex("""\*\*versionCode:\*\*\s*`(\d+)`""")
     private val APP_ID_REGEX = Regex("""\*\*Paquete \(applicationId\):\*\*\s*`([^`]+)`""")
 
+    private val RAW_SHA256_LINE = Regex("""\*\*SHA-256:\*\*(.*)""")
+    private val RAW_CERT_SHA256_LINE = Regex("""\*\*Certificado SHA-256:\*\*(.*)""")
+    private val RAW_VERSION_CODE_LINE = Regex("""\*\*versionCode:\*\*(.*)""")
+    private val RAW_APP_ID_LINE = Regex("""\*\*Paquete \(applicationId\):\*\*(.*)""")
+
+    private val ANDROID_APP_ID_REGEX = Regex("""^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$""")
+
+    fun isValidApplicationId(applicationId: String?): Boolean {
+        val clean = applicationId?.trim().orEmpty()
+        return clean.isNotEmpty() && ANDROID_APP_ID_REGEX.matches(clean)
+    }
+
     fun parse(body: String?): ParsedReleaseMetadata {
         if (body.isNullOrBlank()) return ParsedReleaseMetadata()
+
+        val rawAppIdLine = RAW_APP_ID_LINE.find(body)?.groupValues?.getOrNull(1)?.trim()
+        val parsedAppId = APP_ID_REGEX.find(body)?.groupValues?.getOrNull(1)?.trim()
+        val appIdError = if (rawAppIdLine != null && !isValidApplicationId(parsedAppId)) {
+            "El identificador de paquete de la publicación está vacío o malformado."
+        } else {
+            null
+        }
+
+        val rawVcLine = RAW_VERSION_CODE_LINE.find(body)?.groupValues?.getOrNull(1)?.trim()
+        val parsedVc = VERSION_CODE_REGEX.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val vcError = if (rawVcLine != null && (parsedVc == null || parsedVc <= 0)) {
+            "El versionCode de la publicación está vacío o malformado."
+        } else {
+            null
+        }
+
+        val rawShaLine = RAW_SHA256_LINE.find(body)?.groupValues?.getOrNull(1)?.trim()
+        val parsedSha = SHA256_REGEX.find(body)?.groupValues?.getOrNull(1)?.lowercase()
+        val shaError = if (rawShaLine != null && parsedSha == null) {
+            "El código SHA-256 de la publicación tiene un formato inválido."
+        } else {
+            null
+        }
+
+        val rawCertLine = RAW_CERT_SHA256_LINE.find(body)?.groupValues?.getOrNull(1)?.trim()
+        val parsedCert = CERT_SHA256_REGEX.find(body)?.groupValues?.getOrNull(1)?.lowercase()
+        val certError = if (rawCertLine != null && parsedCert == null) {
+            "La huella del certificado de la publicación tiene un formato inválido."
+        } else {
+            null
+        }
+
         return ParsedReleaseMetadata(
-            apkSha256 = SHA256_REGEX.find(body)?.groupValues?.getOrNull(1)?.lowercase(),
-            versionCode = VERSION_CODE_REGEX.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull(),
-            applicationId = APP_ID_REGEX.find(body)?.groupValues?.getOrNull(1)?.trim(),
-            certSha256 = CERT_SHA256_REGEX.find(body)?.groupValues?.getOrNull(1)?.lowercase()
+            apkSha256 = parsedSha,
+            versionCode = parsedVc?.takeIf { it > 0 },
+            applicationId = parsedAppId?.takeIf { isValidApplicationId(it) },
+            certSha256 = parsedCert,
+            metadataValidationError = appIdError ?: vcError ?: shaError ?: certError
         )
+    }
+
+    /**
+     * Valida los metadatos obligatorios antes de considerar elegible una publicación.
+     * Devuelve `null` si todos los campos requeridos son válidos y compatibles.
+     */
+    fun validateRequiredMetadata(
+        meta: ParsedReleaseMetadata,
+        expectedApplicationId: String
+    ): String? {
+        if (meta.metadataValidationError != null) {
+            return meta.metadataValidationError
+        }
+        val releaseAppId = meta.applicationId
+        if (releaseAppId.isNullOrBlank()) {
+            return "La publicación no incluye un identificador de paquete (applicationId) verificable."
+        }
+        if (!isValidApplicationId(releaseAppId)) {
+            return "El identificador de paquete de la publicación tiene un formato inválido."
+        }
+        if (releaseAppId != expectedApplicationId) {
+            return "El paquete de la actualización no coincide con la aplicación instalada."
+        }
+        if (meta.versionCode == null || meta.versionCode <= 0) {
+            return "La publicación no incluye un versionCode válido."
+        }
+        return null
     }
 
     fun isAllowedRepositoryUrl(url: String, owner: String, repo: String): Boolean {
@@ -68,8 +142,9 @@ object ReleaseMetadataParser {
         currentVersionCode: Int,
         installedCertSha256: String? = null
     ): String? {
-        if (!meta.applicationId.isNullOrBlank() && meta.applicationId != currentApplicationId) {
-            return "El paquete de la actualización no coincide con la aplicación instalada."
+        val requiredError = validateRequiredMetadata(meta, currentApplicationId)
+        if (requiredError != null) {
+            return requiredError
         }
         if (meta.versionCode != null && meta.versionCode <= currentVersionCode) {
             return "La versión publicada no es más reciente que la instalada."
@@ -189,13 +264,18 @@ class GitHubUpdateClient(
 
                         var skippedNewerMissingApk = false
                         var skippedNewerWrongPkg = false
+                        var skippedNewerInvalidMetadata = false
                         var highestSeenTag: String? = null
                         var highestSeenVc: Int? = null
 
                         val eligibleCandidates = mutableListOf<ReleaseCandidate>()
                         for (rel in channelReleases) {
                             val meta = ReleaseMetadataParser.parse(rel.body)
-                            val isPotentiallyNewer = isNewerThanCurrent(rel.tagName, meta)
+                            val looksNewerByVc = meta.versionCode != null && meta.versionCode > currentVersionCode
+                            val looksNewerByTag = meta.versionCode == null &&
+                                VersionComparator.compareVersions(rel.tagName, currentFullVersion) > 0
+                            val isPotentiallyNewer = looksNewerByVc || looksNewerByTag
+
                             if (highestSeenTag == null ||
                                 compareReleaseOrder(rel, meta, highestSeenTag, highestSeenVc, null) > 0
                             ) {
@@ -203,8 +283,15 @@ class GitHubUpdateClient(
                                 highestSeenVc = meta.versionCode
                             }
 
-                            if (!meta.applicationId.isNullOrBlank() && meta.applicationId != currentApplicationId) {
-                                if (isPotentiallyNewer) skippedNewerWrongPkg = true
+                            val metadataError = ReleaseMetadataParser.validateRequiredMetadata(meta, currentApplicationId)
+                            if (metadataError != null) {
+                                if (isPotentiallyNewer) {
+                                    if (!meta.applicationId.isNullOrBlank() && meta.applicationId != currentApplicationId) {
+                                        skippedNewerWrongPkg = true
+                                    } else {
+                                        skippedNewerInvalidMetadata = true
+                                    }
+                                }
                                 continue
                             }
 
@@ -215,6 +302,11 @@ class GitHubUpdateClient(
                             }
 
                             val sha256Asset = selectCompanionSha256Asset(rel.assets, apkAsset)
+                            if (meta.apkSha256 == null && sha256Asset == null) {
+                                if (isPotentiallyNewer) skippedNewerInvalidMetadata = true
+                                continue
+                            }
+
                             eligibleCandidates.add(
                                 ReleaseCandidate(
                                     release = rel,
@@ -231,6 +323,8 @@ class GitHubUpdateClient(
                                     "Se encontró una publicación más reciente, pero no incluye un archivo de instalación válido."
                                 skippedNewerWrongPkg ->
                                     "Se encontró una publicación más reciente, pero corresponde a otro paquete."
+                                skippedNewerInvalidMetadata ->
+                                    "Se encontró una publicación más reciente con metadatos incompletos o inválidos y fue rechazada por seguridad."
                                 else -> null
                             }
                             return@withContext UpdateCheckResult.UpToDate(
@@ -266,6 +360,8 @@ class GitHubUpdateClient(
                                     "La publicación más reciente aún no incluye un archivo de instalación válido."
                                 skippedNewerWrongPkg ->
                                     "La publicación más reciente no corresponde a esta aplicación."
+                                skippedNewerInvalidMetadata ->
+                                    "La publicación más reciente tiene metadatos incompletos o inválidos y fue rechazada por seguridad."
                                 else -> null
                             }
                             return@withContext UpdateCheckResult.UpToDate(
@@ -356,17 +452,13 @@ class GitHubUpdateClient(
     }
 
     /**
-     * Determina si una publicación supera a la instalada priorizando `versionCode`
-     * sobre las etiquetas de texto. Si una publicación antigua no informa `versionCode`,
-     * se recurre a la comparación estructurada de segmentos (y la instalación seguirá
-     * validando `apkVersionCode > installedVersionCode` antes de abrir Android).
+     * Determina si una publicación supera a la instalada estrictamente mediante
+     * `versionCode` válido (> 0). Si falta `versionCode`, la publicación no se considera superior.
      */
     internal fun isNewerThanCurrent(tagName: String, meta: ParsedReleaseMetadata): Boolean {
-        val releaseVc = meta.versionCode
-        if (releaseVc != null) {
-            return releaseVc > currentVersionCode
-        }
-        return VersionComparator.compareVersions(tagName, currentFullVersion) > 0
+        val releaseVc = meta.versionCode ?: return false
+        if (releaseVc <= 0) return false
+        return releaseVc > currentVersionCode
     }
 
     private fun compareReleaseOrder(

@@ -10,6 +10,7 @@ import argparse
 import datetime as dt
 import glob
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -171,6 +172,36 @@ def cmd_check_version_code(args: argparse.Namespace) -> None:
         )
 
 
+def normalize_sha256(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    cleaned = re.sub(r"[:\s]+", "", raw).lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", cleaned):
+        return None
+    return cleaned
+
+
+def cmd_verify_cert_sha256(args: argparse.Namespace) -> None:
+    expected = normalize_sha256(args.expected)
+    if expected is None:
+        raise SystemExit(
+            "ANDROID_EXPECTED_CERT_SHA256 ausente, vacío o con formato inválido "
+            "(se esperan exactamente 64 caracteres hexadecimales, con o sin ':')."
+        )
+    actual = normalize_sha256(args.actual)
+    if actual is None:
+        raise SystemExit(
+            "No se pudo obtener una huella SHA-256 válida del certificado "
+            "(se esperan exactamente 64 caracteres hexadecimales, con o sin ':')."
+        )
+    if not hmac.compare_digest(expected, actual):
+        raise SystemExit(
+            f"Incompatibilidad de certificado SHA-256: esperada={expected}, obtenida={actual}. "
+            "Se aborta la publicación para proteger la continuidad de firma."
+        )
+    print(json.dumps({"ok": True, "label": args.label, "certSha256": actual}, indent=2, ensure_ascii=False))
+
+
 def cmd_generate_release(args: argparse.Namespace) -> None:
     cfg = parse_gradle_config(Path(args.gradle))
     git_info = get_git_info()
@@ -285,6 +316,12 @@ def main() -> int:
     p_check_vc.add_argument("--releases-json", required=True)
     p_check_vc.add_argument("--target-vc", required=True, type=int)
     p_check_vc.set_defaults(func=cmd_check_version_code)
+
+    p_verify_cert = sub.add_parser("verify-cert-sha256")
+    p_verify_cert.add_argument("--expected", default="")
+    p_verify_cert.add_argument("--actual", default="")
+    p_verify_cert.add_argument("--label", default="certificado")
+    p_verify_cert.set_defaults(func=cmd_verify_cert_sha256)
 
     p_gen = sub.add_parser("generate-release")
     p_gen.add_argument("--gradle", default="app/build.gradle.kts")

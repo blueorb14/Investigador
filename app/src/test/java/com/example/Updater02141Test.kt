@@ -249,7 +249,7 @@ class Updater02141Test {
               {
                 "tag_name": "v0.2.2",
                 "name": "Research Hub 0.2.2",
-                "body": "- Mejora de búsqueda",
+                "body": "- Mejora de búsqueda\n- **versionCode:** `12`\n- **Paquete (applicationId):** `$appId`",
                 "draft": false,
                 "prerelease": false,
                 "published_at": "2026-12-25T10:00:00Z",

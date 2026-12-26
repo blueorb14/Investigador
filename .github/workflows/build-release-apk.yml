@@ -29,7 +29,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: research-hub-release-${{ github.ref }}
+  group: research-hub-release-global
   cancel-in-progress: false
 
 jobs:
@@ -132,27 +132,17 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_DEBUG_KEY_ALIAS }}
           EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_EXPECTED_CERT_SHA256 }}
         run: |
-          if [ -z "${KEYSTORE_B64}" ] || [ -z "${KEYSTORE_PASS}" ] || [ -z "${KEY_ALIAS}" ]; then
-            echo "::error::Faltan secrets obligatorios de firma (ANDROID_DEBUG_KEYSTORE_BASE64, ANDROID_DEBUG_KEYSTORE_PASS o ANDROID_DEBUG_KEY_ALIAS). No se usarán contraseñas predeterminadas ni claves temporales."
+          if [ -z "${KEYSTORE_B64}" ] || [ -z "${KEYSTORE_PASS}" ] || [ -z "${KEY_ALIAS}" ] || [ -z "${EXPECTED_CERT_SHA256}" ]; then
+            echo "::error::Faltan secrets obligatorios de firma (ANDROID_DEBUG_KEYSTORE_BASE64, ANDROID_DEBUG_KEYSTORE_PASS, ANDROID_DEBUG_KEY_ALIAS o ANDROID_EXPECTED_CERT_SHA256). No se usarán valores predeterminados ni claves temporales."
             exit 1
           fi
           printf '%s' "${KEYSTORE_B64}" | tr -d '[:space:]' | base64 -d > debug.keystore
           ACTUAL_SHA256=$(keytool -list -v -keystore debug.keystore -storepass "${KEYSTORE_PASS}" -alias "${KEY_ALIAS}" \
             | awk -F'SHA256: ' '/SHA256:/ {print $2; exit}' | tr -d ': ' | tr '[:upper:]' '[:lower:]')
-          if [ -z "${ACTUAL_SHA256}" ]; then
-            echo "::error::No se pudo leer la huella SHA-256 de debug.keystore con el alias configurado."
-            exit 1
-          fi
-          echo "Huella SHA-256 del keystore restaurado: ${ACTUAL_SHA256}"
-          if [ -n "${EXPECTED_CERT_SHA256}" ]; then
-            NORM_EXPECTED=$(printf '%s' "${EXPECTED_CERT_SHA256}" | tr -d ': ' | tr '[:upper:]' '[:lower:]')
-            if [ "${ACTUAL_SHA256}" != "${NORM_EXPECTED}" ]; then
-              echo "::error::Incompatibilidad de firma: esperada ${NORM_EXPECTED}, obtenida ${ACTUAL_SHA256}. Se aborta la publicación."
-              exit 1
-            fi
-          else
-            echo "::warning::ANDROID_EXPECTED_CERT_SHA256 no está configurado. Configúralo en GitHub Secrets para reforzar la verificación de firma."
-          fi
+          python3 .github/scripts/extract_release_meta.py verify-cert-sha256 \
+            --expected "${EXPECTED_CERT_SHA256}" \
+            --actual "${ACTUAL_SHA256}" \
+            --label "keystore"
 
       - name: Compilar APK Debug
         run: ./gradlew :app:assembleDebug --no-daemon --console=plain
@@ -163,6 +153,7 @@ jobs:
           EXPECTED_APP_ID: ${{ steps.cfg.outputs.application_id }}
           EXPECTED_VERSION_CODE: ${{ steps.cfg.outputs.version_code }}
           EXPECTED_VERSION_NAME: ${{ steps.cfg.outputs.version_name }}
+          EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_EXPECTED_CERT_SHA256 }}
           APK_NAME: ${{ steps.cfg.outputs.apk_name }}
         run: |
           mkdir -p release-out
@@ -184,10 +175,11 @@ jobs:
           CERT_SHA256=$(echo "${SIGN_INFO}" | awk -F'SHA-256 digest: ' '/certificate SHA-256 digest:/ {print $2; exit}' | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
           CERT_DN=$(echo "${SIGN_INFO}" | awk -F'certificate DN: ' '/certificate DN:/ {print $2; exit}')
 
-          if [ -z "${CERT_SHA256}" ]; then
-            echo "::error::No se pudo verificar la huella SHA-256 del APK firmado."
-            exit 1
-          fi
+          python3 .github/scripts/extract_release_meta.py verify-cert-sha256 \
+            --expected "${EXPECTED_CERT_SHA256}" \
+            --actual "${CERT_SHA256}" \
+            --label "apk"
+
           echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
           echo "cert_dn=${CERT_DN}" >> "$GITHUB_OUTPUT"
           echo "apk_path=${APK_OUT}" >> "$GITHUB_OUTPUT"
@@ -204,6 +196,27 @@ jobs:
             --cert-dn "${{ steps.verify.outputs.cert_dn }}" \
             --test-results app/build/test-results/testDebugUnitTest \
             --out-dir release-out
+
+      - name: Revalidar etiqueta y versionCode inmediatamente antes de publicar
+        if: ${{ github.event_name == 'push' || inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_TAG: ${{ steps.cfg.outputs.release_tag }}
+          TARGET_VC: ${{ steps.cfg.outputs.version_code }}
+          SKIP_EXISTING: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_existing_check == true }}
+        run: |
+          if [ "${SKIP_EXISTING}" != "true" ]; then
+            if gh api "repos/${GH_REPO}/releases/tags/${TARGET_TAG}" >/dev/null 2>&1; then
+              echo "::error::La release '${TARGET_TAG}' ya existe al revalidar antes de publicar."
+              exit 1
+            fi
+          fi
+          gh api --paginate --slurp "repos/${GH_REPO}/releases?per_page=100" > /tmp/prepublish-releases.json
+          python3 .github/scripts/extract_release_meta.py check-version-code \
+            --releases-json /tmp/prepublish-releases.json \
+            --target-vc "${TARGET_VC}"
+          rm -f /tmp/prepublish-releases.json
 
       - name: Publicar GitHub Release controlada (sin sobrescribir releases previas)
         if: ${{ github.event_name == 'push' || inputs.publish_release == true }}
