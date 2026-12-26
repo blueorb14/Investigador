@@ -1,0 +1,134 @@
+name: Research Hub — Compilación de prueba
+
+on:
+  workflow_dispatch:
+    inputs:
+      notification_scenario:
+        description: "Escenario para validar las notificaciones"
+        type: choice
+        required: true
+        default: success
+        options:
+          - success
+          - failure
+
+permissions:
+  contents: read
+
+concurrency:
+  group: research-hub-test-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-build:
+    name: Pruebas y compilación aislada
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Obtener código fuente
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Configurar JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+
+      - name: Leer versión y metadatos reales del proyecto
+        id: cfg
+        run: python3 .github/scripts/extract_release_meta.py read-config --gradle app/build.gradle.kts
+
+      - name: Ejecutar pruebas unitarias y Robolectric (obligatorio antes de compilar)
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Archivar reportes de pruebas
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: research-hub-test-reports
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Restaurar firma permanente desde GitHub Secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_DEBUG_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.ANDROID_DEBUG_KEY_ALIAS }}
+          EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_EXPECTED_CERT_SHA256 }}
+        run: |
+          if [ -z "${KEYSTORE_B64}" ]; then
+            echo "::error::Falta ANDROID_DEBUG_KEYSTORE_BASE64; no se generará una clave temporal."
+            exit 1
+          fi
+          printf '%s' "${KEYSTORE_B64}" | tr -d '[:space:]' | base64 -d > debug.keystore
+          STORE_PASS="${KEYSTORE_PASS:-android}"
+          ALIAS_NAME="${KEY_ALIAS:-androiddebugkey}"
+          ACTUAL_SHA256=$(keytool -list -v -keystore debug.keystore -storepass "${STORE_PASS}" -alias "${ALIAS_NAME}" \
+            | awk -F'SHA256: ' '/SHA256:/ {print $2; exit}' | tr -d ': ' | tr '[:upper:]' '[:lower:]')
+          if [ -z "${ACTUAL_SHA256}" ]; then
+            echo "::error::No se pudo leer la huella SHA-256 del keystore."
+            exit 1
+          fi
+          if [ -n "${EXPECTED_CERT_SHA256}" ]; then
+            NORM_EXPECTED=$(printf '%s' "${EXPECTED_CERT_SHA256}" | tr -d ': ' | tr '[:upper:]' '[:lower:]')
+            if [ "${ACTUAL_SHA256}" != "${NORM_EXPECTED}" ]; then
+              echo "::error::La huella SHA-256 no coincide; se aborta la compilación."
+              exit 1
+            fi
+          fi
+          echo "Keystore permanente verificado: ${ACTUAL_SHA256}"
+
+      - name: Compilar APK Debug
+        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - name: Verificar APK, firma y metadatos reales
+        id: verify
+        env:
+          EXPECTED_APP_ID: ${{ steps.cfg.outputs.application_id }}
+          EXPECTED_VERSION_CODE: ${{ steps.cfg.outputs.version_code }}
+          EXPECTED_VERSION_NAME: ${{ steps.cfg.outputs.version_name }}
+          APK_NAME: ${{ steps.cfg.outputs.apk_name }}
+        run: |
+          mkdir -p release-out
+          APK_OUT="release-out/${APK_NAME}"
+          cp app/build/outputs/apk/debug/app-debug.apk "${APK_OUT}"
+          BUILD_TOOLS_DIR=$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          AAPT2="${BUILD_TOOLS_DIR}/aapt2"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          BADGING=$("${AAPT2}" dump badging "${APK_OUT}" | head -n 1)
+          echo "${BADGING}"
+          echo "${BADGING}" | grep -q "name='${EXPECTED_APP_ID}'"
+          echo "${BADGING}" | grep -q "versionCode='${EXPECTED_VERSION_CODE}'"
+          echo "${BADGING}" | grep -q "versionName='${EXPECTED_VERSION_NAME}'"
+          SIGN_INFO=$("${APKSIGNER}" verify --verbose --print-certs "${APK_OUT}")
+          echo "${SIGN_INFO}"
+          CERT_SHA256=$(echo "${SIGN_INFO}" | awk -F'SHA-256 digest: ' '/certificate SHA-256 digest:/ {print $2; exit}' | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+          if [ -z "${CERT_SHA256}" ]; then
+            echo "::error::No se pudo verificar la firma del APK."
+            exit 1
+          fi
+          echo "APK verificado; certificado SHA-256: ${CERT_SHA256}"
+
+      - name: Publicar APK como Artifact temporal (sin Release ni etiqueta)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: research-hub-test-apk
+          path: release-out/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Simular fallo controlado para probar la notificación
+        if: ${{ inputs.notification_scenario == 'failure' }}
+        run: |
+          echo "::error::Fallo simulado solicitado para validar la notificación de error. El APK ya fue compilado y archivado."
+          exit 1
+
+      - name: Eliminar keystore temporal del runner
+        if: always()
+        run: rm -f debug.keystore
