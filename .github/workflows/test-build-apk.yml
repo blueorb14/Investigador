@@ -60,34 +60,24 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Restaurar firma permanente desde GitHub Secrets
+      - name: Restaurar firma permanente desde GitHub Secrets (sin valores predeterminados)
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.ANDROID_DEBUG_KEYSTORE_PASS }}
           KEY_ALIAS: ${{ secrets.ANDROID_DEBUG_KEY_ALIAS }}
           EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_EXPECTED_CERT_SHA256 }}
         run: |
-          if [ -z "${KEYSTORE_B64}" ]; then
-            echo "::error::Falta ANDROID_DEBUG_KEYSTORE_BASE64; no se generará una clave temporal."
+          if [ -z "${KEYSTORE_B64}" ] || [ -z "${KEYSTORE_PASS}" ] || [ -z "${KEY_ALIAS}" ] || [ -z "${EXPECTED_CERT_SHA256}" ]; then
+            echo "::error::Faltan secrets obligatorios de firma (ANDROID_DEBUG_KEYSTORE_BASE64, ANDROID_DEBUG_KEYSTORE_PASS, ANDROID_DEBUG_KEY_ALIAS o ANDROID_EXPECTED_CERT_SHA256). No se usarán valores predeterminados ni claves temporales."
             exit 1
           fi
           printf '%s' "${KEYSTORE_B64}" | tr -d '[:space:]' | base64 -d > debug.keystore
-          STORE_PASS="${KEYSTORE_PASS:-android}"
-          ALIAS_NAME="${KEY_ALIAS:-androiddebugkey}"
-          ACTUAL_SHA256=$(keytool -list -v -keystore debug.keystore -storepass "${STORE_PASS}" -alias "${ALIAS_NAME}" \
+          ACTUAL_SHA256=$(keytool -list -v -keystore debug.keystore -storepass "${KEYSTORE_PASS}" -alias "${KEY_ALIAS}" \
             | awk -F'SHA256: ' '/SHA256:/ {print $2; exit}' | tr -d ': ' | tr '[:upper:]' '[:lower:]')
-          if [ -z "${ACTUAL_SHA256}" ]; then
-            echo "::error::No se pudo leer la huella SHA-256 del keystore."
-            exit 1
-          fi
-          if [ -n "${EXPECTED_CERT_SHA256}" ]; then
-            NORM_EXPECTED=$(printf '%s' "${EXPECTED_CERT_SHA256}" | tr -d ': ' | tr '[:upper:]' '[:lower:]')
-            if [ "${ACTUAL_SHA256}" != "${NORM_EXPECTED}" ]; then
-              echo "::error::La huella SHA-256 no coincide; se aborta la compilación."
-              exit 1
-            fi
-          fi
-          echo "Keystore permanente verificado: ${ACTUAL_SHA256}"
+          python3 .github/scripts/extract_release_meta.py verify-cert-sha256 \
+            --expected "${EXPECTED_CERT_SHA256}" \
+            --actual "${ACTUAL_SHA256}" \
+            --label "keystore"
 
       - name: Compilar APK Debug
         run: ./gradlew :app:assembleDebug --no-daemon --console=plain
@@ -98,6 +88,7 @@ jobs:
           EXPECTED_APP_ID: ${{ steps.cfg.outputs.application_id }}
           EXPECTED_VERSION_CODE: ${{ steps.cfg.outputs.version_code }}
           EXPECTED_VERSION_NAME: ${{ steps.cfg.outputs.version_name }}
+          EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_EXPECTED_CERT_SHA256 }}
           APK_NAME: ${{ steps.cfg.outputs.apk_name }}
         run: |
           mkdir -p release-out
@@ -114,10 +105,10 @@ jobs:
           SIGN_INFO=$("${APKSIGNER}" verify --verbose --print-certs "${APK_OUT}")
           echo "${SIGN_INFO}"
           CERT_SHA256=$(echo "${SIGN_INFO}" | awk -F'SHA-256 digest: ' '/certificate SHA-256 digest:/ {print $2; exit}' | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
-          if [ -z "${CERT_SHA256}" ]; then
-            echo "::error::No se pudo verificar la firma del APK."
-            exit 1
-          fi
+          python3 .github/scripts/extract_release_meta.py verify-cert-sha256 \
+            --expected "${EXPECTED_CERT_SHA256}" \
+            --actual "${CERT_SHA256}" \
+            --label "apk"
           echo "APK verificado; certificado SHA-256: ${CERT_SHA256}"
 
       - name: Publicar APK como Artifact temporal (sin Release ni etiqueta)

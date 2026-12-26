@@ -89,7 +89,11 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     private val tokenStore = SecureTokenStore(application)
     private val updatePreferences = UpdatePreferences(application)
     private val defaultUpdateChannel = if (AppInfo.IS_BETA_CHANNEL) UpdateChannel.BETA else UpdateChannel.STABLE
-    private val initialUpdateChannel = updatePreferences.selectedChannel(defaultUpdateChannel)
+    private val initialUpdateChannel = if (AppInfo.IS_BETA_CHANNEL) {
+        UpdateChannel.BETA
+    } else {
+        updatePreferences.selectedChannel(defaultUpdateChannel)
+    }
     private val installedCertSha256 = SigningInfoHelper.getInstalledCertSha256(application)
     private var updateClient = createUpdateClient(initialUpdateChannel)
     private val imagesRootDir = File(application.filesDir, ImageAssetManager.RHUB_IMAGES_DIR_NAME)
@@ -519,6 +523,10 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setUpdateChannel(channel: UpdateChannel) {
+        if (AppInfo.IS_BETA_CHANNEL && channel == UpdateChannel.STABLE) {
+            emitMessage("El canal estable permanece bloqueado durante esta etapa de pruebas. Research Hub utiliza el canal Beta.")
+            return
+        }
         if (_updaterState.value.selectedChannel == channel) return
         updatePreferences.setSelectedChannel(channel)
         updateCheckJob?.cancel()

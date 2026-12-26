@@ -17,11 +17,13 @@ automatiza la verificación mediante pruebas unitarias/Robolectric, la restaurac
 ## 2. Disparadores del workflow
 
 El workflow se ejecuta en:
-- **`push` a la rama `main`** *(sin filtro `paths-ignore`: un push que modifique únicamente documentación también dispara pruebas, compilación y publicación de una nueva pre-release con el SHA de ese commit)*.
-- **`push` de etiquetas `v*`**.
-- **Ejecución manual (`workflow_dispatch`)** con el parámetro opcional `skip_existing_check` (por defecto `"true"` para evitar sobrescribir tags o Releases existentes; si se establece en `"false"`, omite la comprobación).
+- **`push` de etiquetas `v*`** (siempre como canal `beta`, `prerelease=true`, `make_latest=false`).
+- **Ejecución manual (`workflow_dispatch`)** con los parámetros:
+  - `channel` (`beta` o `stable`, por defecto `beta`; `stable` falla explícitamente mientras se compile variante Debug).
+  - `publish_release` (booleano, por defecto `false` para compilación de verificación sin publicar Release).
+  - `skip_existing_check` (booleano, por defecto `false` para impedir sobrescribir tags o Releases existentes).
 
-Se define control de concurrencia por referencia (`group: research-hub-release-${{ github.ref }}`, `cancel-in-progress: false`) para no interrumpir una publicación en curso.
+Se define control de concurrencia global (`group: research-hub-release-global`, `cancel-in-progress: false`) independiente de la etiqueta para evitar condiciones de carrera sobre `versionCode`.
 
 ---
 
@@ -61,9 +63,9 @@ Si el secret de firma falta, **el workflow se detiene explícitamente** y no gen
 | Secret | Obligatorio | Uso |
 | --- | --- | --- |
 | `ANDROID_DEBUG_KEYSTORE_BASE64` | **Sí** | Contenido Base64 en una sola línea de `debug.keystore`. |
-| `ANDROID_EXPECTED_CERT_SHA256` | Recomendado | Huella esperada (`19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`); aborta la publicación si no coincide. |
-| `ANDROID_DEBUG_KEYSTORE_PASS` | Opcional | Contraseña del keystore (por defecto `android`). |
-| `ANDROID_DEBUG_KEY_ALIAS` | Opcional | Alias de la clave (por defecto `androiddebugkey`). |
+| `ANDROID_DEBUG_KEYSTORE_PASS` | **Sí** | Contraseña del keystore (sin valores predeterminados en CI). |
+| `ANDROID_DEBUG_KEY_ALIAS` | **Sí** | Alias de la clave (sin valores predeterminados en CI). |
+| `ANDROID_EXPECTED_CERT_SHA256` | **Sí** | Huella esperada (`19de4a917d35899972830f3905513b1244200d826dcbbd7745b6a71f18ad17a7`); aborta la compilación y publicación si falta o no coincide (tanto en `build-release-apk.yml` como en `test-build-apk.yml`). |
 
 ### Alternativa futura: firma Release
 `app/build.gradle.kts` declara también `signingConfigs.release`, que lee `KEYSTORE_PATH` (o `${rootDir}/my-upload-key.jks`), `STORE_PASSWORD` y `KEY_PASSWORD`. Pasar de Debug a una clave Release distinta impedirá actualizar encima de instalaciones Debug: habrá que exportar investigaciones a `.rhub`, desinstalar, instalar la nueva build e importar el respaldo.

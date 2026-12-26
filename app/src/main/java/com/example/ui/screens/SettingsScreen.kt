@@ -215,6 +215,7 @@ fun SettingsScreen(
                         )
                         FilterChip(
                             selected = updaterState.selectedChannel == UpdateChannel.STABLE,
+                            enabled = !AppInfo.IS_BETA_CHANNEL,
                             onClick = { onUpdateChannelChange(UpdateChannel.STABLE) },
                             label = { Text(UpdateChannel.STABLE.label) },
                             modifier = Modifier.testTag("update_channel_stable")
@@ -224,6 +225,14 @@ fun SettingsScreen(
                             onClick = { onUpdateChannelChange(UpdateChannel.BETA) },
                             label = { Text(UpdateChannel.BETA.label) },
                             modifier = Modifier.testTag("update_channel_beta")
+                        )
+                    }
+
+                    if (AppInfo.IS_BETA_CHANNEL) {
+                        Text(
+                            text = "Durante esta etapa de pruebas solo está activo el canal Beta (Estable permanece bloqueado).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
