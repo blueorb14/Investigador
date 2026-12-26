@@ -219,7 +219,7 @@ def main() -> int:
         links = f"\n<a href=\"{html.escape(run_url or '', quote=True)}\">Ver ejecución</a>"
         if release: links += f" · <a href=\"{html.escape(release, quote=True)}\">Release</a>"
         if apk: links += f" · <a href=\"{html.escape(apk, quote=True)}\">{'Descargar Artifact APK' if test_run else 'Descargar APK'}</a>"
-        message = (f"{emoji} <b>Research Hub — compilación {label + ' ' if label else ''}finalizada</b>\nBuild #{number} · intento {attempt}\n"
+        message = (f"{emoji} <b>Research Hub — compilación {label + ' ' if label else ''}finalizada</b>\n{'Build de prueba' if test_run else 'Build'} #{number} · intento {attempt}\n"
             f"Estado: <b>{state}</b>\nDuración real: <b>{html.escape(fmt(actual))}</b>{comparison}\n"
             f"{html.escape(tests)}{links}")
         send_telegram(os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"], message)
