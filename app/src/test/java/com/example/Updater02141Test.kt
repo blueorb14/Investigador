@@ -296,9 +296,9 @@ class Updater02141Test {
         assertEquals("ResearchHub-v0.2.2-debug.apk.sha256", result.release.sha256AssetName)
     }
 
-    // 9. Release sin APK descargable
+    // 9. Release sin APK descargable no se selecciona como actualización disponible
     @Test
-    fun `9 - handles release without apk asset cleanly`() = runTest {
+    fun `9 - skips release without apk asset and reports honest reason`() = runTest {
         val payload = """
             [
               {
@@ -316,8 +316,11 @@ class Updater02141Test {
             currentFullVersion = "0.2.1.4.1.0.2026",
             currentVersionCode = 11,
             client = mockHttp(200, payload)
-        ).checkForUpdates() as UpdateCheckResult.UpdateAvailable
-        assertFalse(result.release.hasDownloadableApk)
+        ).checkForUpdates()
+        assertTrue(result is UpdateCheckResult.UpToDate)
+        val upToDate = result as UpdateCheckResult.UpToDate
+        assertTrue(upToDate.hasAnyReleaseInChannel)
+        assertNotNull(upToDate.skippedReason)
     }
 
     // 10. Descarga completa incompleta por tamaño diferente es descartada

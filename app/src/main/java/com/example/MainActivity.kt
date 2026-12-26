@@ -259,7 +259,8 @@ fun ResearchHubApp(
                             onInstallUpdate = viewModel::installVerifiedUpdate,
                             onOpenUnknownSourcesSettings = viewModel::openUnknownSourcesSettings,
                             onRefreshInstallPermission = viewModel::refreshInstallPermissionState,
-                            formatAssetSize = viewModel::formatAssetSize
+                            formatAssetSize = viewModel::formatAssetSize,
+                            onUpdateChannelChange = viewModel::setUpdateChannel
                         )
                     }
 

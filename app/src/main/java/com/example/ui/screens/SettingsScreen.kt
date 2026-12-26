@@ -50,6 +50,7 @@ import com.example.AppInfo
 import com.example.io.DocumentFormatter
 import com.example.ui.UpdaterUiState
 import com.example.updater.AvailableReleaseInfo
+import com.example.updater.UpdateChannel
 import com.example.updater.UpdateCheckResult
 import com.example.updater.UpdateDownloadState
 
@@ -66,6 +67,7 @@ fun SettingsScreen(
     onOpenUnknownSourcesSettings: () -> Unit,
     onRefreshInstallPermission: () -> Unit,
     formatAssetSize: (Long?) -> String,
+    onUpdateChannelChange: (UpdateChannel) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -124,6 +126,7 @@ fun SettingsScreen(
                     }
                     InfoRow("Versión instalada", AppInfo.PUBLIC_VERSION)
                     InfoRow("Estado del proyecto", "Fase beta")
+                    InfoRow("Canal de actualizaciones", updaterState.selectedChannel.label)
                     InfoRow("Almacenamiento", "Local en este dispositivo")
                     InfoRow("Actualizaciones", "Automáticas e integradas")
                 }
@@ -200,6 +203,29 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Canal:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilterChip(
+                            selected = updaterState.selectedChannel == UpdateChannel.STABLE,
+                            onClick = { onUpdateChannelChange(UpdateChannel.STABLE) },
+                            label = { Text(UpdateChannel.STABLE.label) },
+                            modifier = Modifier.testTag("update_channel_stable")
+                        )
+                        FilterChip(
+                            selected = updaterState.selectedChannel == UpdateChannel.BETA,
+                            onClick = { onUpdateChannelChange(UpdateChannel.BETA) },
+                            label = { Text(UpdateChannel.BETA.label) },
+                            modifier = Modifier.testTag("update_channel_beta")
+                        )
+                    }
 
                     OutlinedButton(
                         onClick = onCheckUpdates,
@@ -281,6 +307,14 @@ private fun UpdateResultPanel(
             )
         }
         is UpdateCheckResult.UpToDate -> {
+            val statusMessage = when {
+                !result.hasAnyReleaseInChannel ->
+                    "Aún no hay versiones publicadas en el canal ${result.channel.label.lowercase()}. Versión instalada: ${AppInfo.PUBLIC_VERSION}."
+                result.skippedReason != null ->
+                    result.skippedReason
+                else ->
+                    "Tienes la versión más reciente del canal ${result.channel.label.lowercase()} (${AppInfo.PUBLIC_VERSION})."
+            }
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(12.dp),
@@ -298,7 +332,7 @@ private fun UpdateResultPanel(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Tienes la versión más reciente (${AppInfo.PUBLIC_VERSION}).",
+                        text = statusMessage,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -317,7 +351,7 @@ private fun UpdateResultPanel(
                 ) {
                     Text(
                         text = "Nueva versión disponible: ${rel.displayVersion}" +
-                            if (rel.isPrerelease) " (beta)" else "",
+                            if (rel.isPrerelease) " (beta)" else " (estable)",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -414,23 +448,33 @@ private fun DownloadProgressSection(
     }
 
     if (!activeForThisRelease || downloadState is UpdateDownloadState.Idle) {
-        if (release.hasDownloadableApk) {
-            Button(
-                onClick = { onDownloadUpdate(release, true) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("download_update_button")
-            ) {
-                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Descargar actualización")
+        when {
+            release.certCompatible == false -> {
+                Text(
+                    text = "Descarga deshabilitada: esta publicación no es compatible con la firma instalada.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
-        } else {
-            Text(
-                text = "El archivo de instalación para esta versión aún no está disponible.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
+            release.hasDownloadableApk -> {
+                Button(
+                    onClick = { onDownloadUpdate(release, true) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("download_update_button")
+                ) {
+                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Descargar actualización")
+                }
+            }
+            else -> {
+                Text(
+                    text = "El archivo de instalación para esta versión aún no está disponible.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
         }
         return
     }

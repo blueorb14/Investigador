@@ -30,6 +30,7 @@ import com.example.updater.LaunchInstallResult
 import com.example.updater.SecureTokenStore
 import com.example.updater.Sha256VerificationResult
 import com.example.updater.SigningInfoHelper
+import com.example.updater.UpdateChannel
 import com.example.updater.UpdateCheckResult
 import com.example.updater.UpdateDownloadState
 import com.example.updater.UpdatePreferences
@@ -59,6 +60,7 @@ data class ActiveTaskState(
 
 data class UpdaterUiState(
     val isCheckingUpdates: Boolean = false,
+    val selectedChannel: UpdateChannel = if (AppInfo.IS_BETA_CHANNEL) UpdateChannel.BETA else UpdateChannel.STABLE,
     val checkResult: UpdateCheckResult = UpdateCheckResult.Idle,
     val downloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     val needsUnknownSourcesPermission: Boolean = false,
@@ -71,7 +73,9 @@ data class UpdaterUiState(
     val shouldShowHomeBanner: Boolean
         get() {
             val rel = availableRelease ?: return false
-            return rel.tagName != dismissedReleaseTag
+            return rel.tagName != dismissedReleaseTag &&
+                rel.hasDownloadableApk &&
+                rel.certCompatible != false
         }
 }
 
@@ -84,16 +88,22 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     private val textImportManager = TextImportManager(rhubManager)
     private val tokenStore = SecureTokenStore(application)
     private val updatePreferences = UpdatePreferences(application)
+    private val defaultUpdateChannel = if (AppInfo.IS_BETA_CHANNEL) UpdateChannel.BETA else UpdateChannel.STABLE
+    private val initialUpdateChannel = updatePreferences.selectedChannel(defaultUpdateChannel)
     private val installedCertSha256 = SigningInfoHelper.getInstalledCertSha256(application)
-    private val updateClient = GitHubUpdateClient(
-        installedCertSha256 = installedCertSha256,
-        allowPrereleases = AppInfo.IS_BETA_CHANNEL
-    )
+    private var updateClient = createUpdateClient(initialUpdateChannel)
     private val imagesRootDir = File(application.filesDir, ImageAssetManager.RHUB_IMAGES_DIR_NAME)
     private val imageAssetManager = ImageAssetManager(imagesRootDir)
     private val apkDownloader = ApkUpdateDownloader(
         updatesDir = File(application.cacheDir, "updates")
     )
+
+    private fun createUpdateClient(channel: UpdateChannel): GitHubUpdateClient =
+        GitHubUpdateClient(
+            installedCertSha256 = installedCertSha256,
+            allowPrereleases = channel.includesPrereleases,
+            channel = channel
+        )
 
     private val extractionJobs = mutableMapOf<String, Job>()
     private var updateDownloadJob: Job? = null
@@ -118,6 +128,7 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
 
     private val _updaterState = MutableStateFlow(
         UpdaterUiState(
+            selectedChannel = initialUpdateChannel,
             checkResult = UpdateCheckResult.Idle,
             needsUnknownSourcesPermission = !ApkInstallerHelper.canInstallPackages(application),
             lastCheckedAtMs = updatePreferences.lastCheckAtMs(),
@@ -507,11 +518,41 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setUpdateChannel(channel: UpdateChannel) {
+        if (_updaterState.value.selectedChannel == channel) return
+        updatePreferences.setSelectedChannel(channel)
+        updateCheckJob?.cancel()
+        updateCheckJob = null
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        updateClient = createUpdateClient(channel)
+        _updaterState.update {
+            it.copy(
+                selectedChannel = channel,
+                isCheckingUpdates = false,
+                checkResult = UpdateCheckResult.Idle,
+                downloadState = UpdateDownloadState.Idle
+            )
+        }
+        checkForUpdates(isManual = true)
+    }
+
     fun checkForUpdates(isManual: Boolean = true) {
         if (updateCheckJob?.isActive == true) return
+        val activeChannel = _updaterState.value.selectedChannel
+        val clientSnapshot = createUpdateClient(activeChannel)
+        updateClient = clientSnapshot
         updateCheckJob = viewModelScope.launch {
             _updaterState.update { it.copy(isCheckingUpdates = true) }
-            val result = updateClient.checkForUpdates()
+            val result = try {
+                clientSnapshot.checkForUpdates()
+            } finally {
+                // Siempre liberar estado activo aunque se cancele la corrutina
+                if (_updaterState.value.selectedChannel == activeChannel) {
+                    _updaterState.update { it.copy(isCheckingUpdates = false) }
+                }
+            }
+            if (_updaterState.value.selectedChannel != activeChannel) return@launch
             val now = System.currentTimeMillis()
             if (result is UpdateCheckResult.UpToDate || result is UpdateCheckResult.UpdateAvailable) {
                 updatePreferences.recordCheck(now)
@@ -534,13 +575,21 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     if (isManual) {
-                        val channelTag = if (result.release.isPrerelease) " (beta)" else ""
+                        val channelTag = if (result.release.isPrerelease) " (beta)" else " (estable)"
                         emitMessage("Hay una nueva versión disponible: ${result.release.displayVersion}$channelTag.")
                     }
                 }
                 is UpdateCheckResult.UpToDate -> {
                     if (isManual) {
-                        emitMessage("Tienes la versión más reciente.")
+                        val msg = when {
+                            !result.hasAnyReleaseInChannel ->
+                                "Aún no hay versiones publicadas en el canal ${result.channel.label.lowercase()}."
+                            result.skippedReason != null ->
+                                result.skippedReason
+                            else ->
+                                "Tienes la versión más reciente del canal ${result.channel.label.lowercase()}."
+                        }
+                        emitMessage(msg)
                     }
                 }
                 is UpdateCheckResult.Error -> {
@@ -562,6 +611,29 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     fun startApkDownload(release: AvailableReleaseInfo, resumeIfPossible: Boolean = true) {
         if (!release.hasDownloadableApk) {
             emitMessage("Esta actualización no incluye un archivo de instalación disponible.")
+            return
+        }
+        if (release.certCompatible == false) {
+            emitMessage("Esta actualización tiene una firma incompatible y no se descargará para proteger tus datos.")
+            return
+        }
+        val currentDownload = _updaterState.value.downloadState
+        if (updateDownloadJob?.isActive == true) {
+            val activeTag = when (currentDownload) {
+                is UpdateDownloadState.Downloading -> currentDownload.releaseTag
+                is UpdateDownloadState.Verifying -> currentDownload.releaseTag
+                else -> null
+            }
+            if (activeTag == release.tagName) {
+                return
+            }
+        }
+        if (currentDownload is UpdateDownloadState.ReadyToInstall &&
+            currentDownload.releaseTag == release.tagName &&
+            currentDownload.apkFile.exists() &&
+            currentDownload.apkFile.length() == currentDownload.fileSizeBytes
+        ) {
+            emitMessage("Esta actualización ya está descargada y verificada.")
             return
         }
         updateDownloadJob?.cancel()

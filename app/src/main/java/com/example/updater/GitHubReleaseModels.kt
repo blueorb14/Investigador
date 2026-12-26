@@ -106,9 +106,30 @@ enum class UpdateErrorKind {
     SERVER_ERROR
 }
 
+enum class UpdateChannel(val label: String, val includesPrereleases: Boolean) {
+    STABLE(label = "Estable", includesPrereleases = false),
+    BETA(label = "Beta", includesPrereleases = true);
+
+    companion object {
+        fun fromStorageKey(raw: String?, fallback: UpdateChannel): UpdateChannel {
+            return when (raw?.trim()?.lowercase()) {
+                "stable" -> STABLE
+                "beta" -> BETA
+                else -> fallback
+            }
+        }
+    }
+}
+
 sealed class UpdateCheckResult {
     data object Idle : UpdateCheckResult()
-    data class UpToDate(val latestTag: String?) : UpdateCheckResult()
+    data class UpToDate(
+        val latestTag: String?,
+        val channel: UpdateChannel = UpdateChannel.STABLE,
+        val hasAnyReleaseInChannel: Boolean = true,
+        val latestVersionCode: Int? = null,
+        val skippedReason: String? = null
+    ) : UpdateCheckResult()
     data class UpdateAvailable(val release: AvailableReleaseInfo) : UpdateCheckResult()
     data class Error(
         val message: String,

@@ -120,6 +120,57 @@ def cmd_read_config(args: argparse.Namespace) -> None:
     print(json.dumps(outputs, indent=2, ensure_ascii=False))
 
 
+def extract_release_version_code(release: dict[str, object]) -> int | None:
+    body = str(release.get("body") or "")
+    m_body = re.search(r"\*\*versionCode:\*\*\s*`(\d+)`", body)
+    if m_body:
+        return int(m_body.group(1))
+    tag = str(release.get("tag_name") or "")
+    m_tag = re.search(r"(?:^|-)vc(\d+)(?:-|$)", tag)
+    if m_tag:
+        return int(m_tag.group(1))
+    return None
+
+
+def cmd_check_version_code(args: argparse.Namespace) -> None:
+    raw = json.loads(Path(args.releases_json).read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError("El archivo de releases debe contener una lista JSON.")
+    # `gh api --paginate --slurp` produce una lista de páginas; aplanar si aplica
+    releases: list[dict[str, object]] = []
+    for item in raw:
+        if isinstance(item, list):
+            releases.extend(r for r in item if isinstance(r, dict))
+        elif isinstance(item, dict):
+            releases.append(item)
+
+    max_vc: int | None = None
+    max_tag: str | None = None
+    for rel in releases:
+        if rel.get("draft") is True:
+            continue
+        vc = extract_release_version_code(rel)
+        if vc is None:
+            continue
+        if max_vc is None or vc > max_vc:
+            max_vc = vc
+            max_tag = str(rel.get("tag_name") or "")
+
+    target_vc = int(args.target_vc)
+    result = {
+        "targetVersionCode": target_vc,
+        "maxPublishedVersionCode": max_vc,
+        "maxPublishedTag": max_tag,
+        "ok": max_vc is None or target_vc > max_vc,
+    }
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    if not result["ok"]:
+        raise SystemExit(
+            f"versionCode inválido para publicación: objetivo={target_vc} no supera "
+            f"el máximo ya publicado ({max_vc}, tag '{max_tag}'). Incrementa versionCode antes de publicar."
+        )
+
+
 def cmd_generate_release(args: argparse.Namespace) -> None:
     cfg = parse_gradle_config(Path(args.gradle))
     git_info = get_git_info()
@@ -142,6 +193,10 @@ def cmd_generate_release(args: argparse.Namespace) -> None:
         else "Local"
     )
 
+    channel = (args.channel or "beta").strip().lower()
+    if channel not in ("beta", "stable"):
+        raise ValueError(f"Canal inválido: {channel}. Usa 'beta' o 'stable'.")
+    is_prerelease = channel == "beta"
     metadata = {
         "appName": "Research Hub",
         "applicationId": cfg["application_id"],
@@ -153,6 +208,8 @@ def cmd_generate_release(args: argparse.Namespace) -> None:
         "targetSdk": int(cfg["target_sdk"]),
         "repository": f"{cfg['github_owner']}/{cfg['github_repo']}",
         "releaseTag": tag,
+        "channel": channel,
+        "prerelease": is_prerelease,
         "buildType": "debug",
         "buildDateUtc": build_timestamp,
         "commitSha": git_info["short_sha"],
@@ -177,11 +234,13 @@ def cmd_generate_release(args: argparse.Namespace) -> None:
     checksum_file.write_text(f"{apk_sha256}  {apk_path.name}\n", encoding="utf-8")
 
     passed = tests["tests"] - tests["failures"] - tests["errors"] - tests["skipped"]
+    channel_label = "Beta (prerelease)" if is_prerelease else "Estable"
     notes = f"""## Research Hub `{cfg['full_version']}` (`{tag}`)
 
 - **Versión pública:** `{cfg['public_version']}`
 - **Versión completa:** `{cfg['full_version']}`
 - **versionCode:** `{cfg['version_code']}`
+- **Canal:** `{channel_label}`
 - **Paquete (applicationId):** `{cfg['application_id']}`
 - **SDK mínimo / objetivo:** API {cfg['min_sdk']} / API {cfg['target_sdk']}
 - **Tipo de compilación:** Debug (firmada con clave persistente configurada en Secrets)
@@ -195,7 +254,7 @@ def cmd_generate_release(args: argparse.Namespace) -> None:
 - **Registro de compilación:** {run_url}
 
 ### Integridad y actualización
-1. Descarga `{apk_path.name}` y `{apk_path.name}.sha256` desde la página de Releases (en repositorios privados, usa un navegador autenticado en GitHub si la app móvil falla al redirigir).
+1. Descarga `{apk_path.name}` y `{apk_path.name}.sha256` desde la página oficial de Releases.
 2. Comprueba que la huella SHA-256 coincida antes de instalar.
 3. Para actualizar una instalación existente sin perder datos locales, el `applicationId` y el `Certificado SHA-256` deben coincidir y el `versionCode` debe ser superior.
 
@@ -222,10 +281,16 @@ def main() -> int:
     p_read.add_argument("--gradle", default="app/build.gradle.kts")
     p_read.set_defaults(func=cmd_read_config)
 
+    p_check_vc = sub.add_parser("check-version-code")
+    p_check_vc.add_argument("--releases-json", required=True)
+    p_check_vc.add_argument("--target-vc", required=True, type=int)
+    p_check_vc.set_defaults(func=cmd_check_version_code)
+
     p_gen = sub.add_parser("generate-release")
     p_gen.add_argument("--gradle", default="app/build.gradle.kts")
     p_gen.add_argument("--apk", required=True)
     p_gen.add_argument("--tag", default="")
+    p_gen.add_argument("--channel", default="beta", choices=["beta", "stable"])
     p_gen.add_argument("--cert-sha256", default="")
     p_gen.add_argument("--cert-dn", default="")
     p_gen.add_argument("--test-results", default="app/build/test-results/testDebugUnitTest")

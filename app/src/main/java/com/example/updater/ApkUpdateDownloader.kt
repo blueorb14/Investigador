@@ -4,6 +4,7 @@ import com.example.AppInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -40,7 +41,9 @@ class ApkUpdateDownloader(
     private val updatesDir: File,
     private val owner: String = AppInfo.REPO_OWNER,
     private val repo: String = AppInfo.REPO_NAME,
-    private val client: OkHttpClient = defaultClient()
+    private val client: OkHttpClient = defaultClient(),
+    private val maxRetries: Int = DEFAULT_MAX_RETRIES,
+    private val retryDelayMs: Long = DEFAULT_RETRY_DELAY_MS
 ) {
     private val sha256LineRegex = Regex("""^\s*([0-9a-fA-F]{64})\b""")
 
@@ -145,6 +148,14 @@ class ApkUpdateDownloader(
             return@withContext downloadResult
         }
 
+        // Rechazar páginas HTML disfrazadas de respuesta HTTP 200
+        if (looksLikeHtmlPayload(partFile)) {
+            partFile.delete()
+            return@withContext ApkDownloadOutcome(
+                errorMessage = "El servidor no entregó un archivo de instalación válido. Inténtalo más tarde."
+            )
+        }
+
         // Comprobar integridad de tamaño si la Release informa un tamaño esperado
         val downloadedLength = partFile.length()
         if (expectedSize > 0L && downloadedLength != expectedSize) {
@@ -168,51 +179,66 @@ class ApkUpdateDownloader(
         }
 
         val expectedRef = resolveExpectedSha256(release)
-        if (expectedRef == null) {
-            partFile.delete()
-            return@withContext ApkDownloadOutcome(
-                bytesDownloaded = downloadResult.bytesDownloaded,
-                totalBytes = downloadResult.totalBytes,
-                sha256Result = Sha256VerificationResult.MissingReference(
-                    computedSha256 = computedSha,
-                    reason = "La publicación no incluye un código de verificación confiable."
-                ),
-                errorMessage = "Por seguridad, no se instaló la actualización porque no incluye verificación de integridad."
-            )
+        when (expectedRef) {
+            is ExpectedSha256.Conflict -> {
+                partFile.delete()
+                return@withContext ApkDownloadOutcome(
+                    bytesDownloaded = downloadResult.bytesDownloaded,
+                    totalBytes = downloadResult.totalBytes,
+                    sha256Result = Sha256VerificationResult.Mismatch(
+                        computedSha256 = computedSha,
+                        expectedSha256 = expectedRef.assetSha256,
+                        sourceLabel = "archivo de verificación frente a metadatos"
+                    ),
+                    errorMessage = "Los códigos de integridad de la publicación no coinciden y el archivo fue descartado por seguridad."
+                )
+            }
+            ExpectedSha256.Missing -> {
+                partFile.delete()
+                return@withContext ApkDownloadOutcome(
+                    bytesDownloaded = downloadResult.bytesDownloaded,
+                    totalBytes = downloadResult.totalBytes,
+                    sha256Result = Sha256VerificationResult.MissingReference(
+                        computedSha256 = computedSha,
+                        reason = "La publicación no incluye un código de verificación confiable."
+                    ),
+                    errorMessage = "Por seguridad, no se instaló la actualización porque no incluye verificación de integridad."
+                )
+            }
+            is ExpectedSha256.Resolved -> {
+                if (!computedSha.equals(expectedRef.sha256, ignoreCase = true)) {
+                    partFile.delete()
+                    return@withContext ApkDownloadOutcome(
+                        bytesDownloaded = downloadResult.bytesDownloaded,
+                        totalBytes = downloadResult.totalBytes,
+                        sha256Result = Sha256VerificationResult.Mismatch(
+                            computedSha256 = computedSha,
+                            expectedSha256 = expectedRef.sha256,
+                            sourceLabel = expectedRef.sourceLabel
+                        ),
+                        errorMessage = "El archivo descargado no superó la comprobación de seguridad y fue eliminado. Puedes reintentar la descarga."
+                    )
+                }
+
+                if (!partFile.renameTo(finalApk)) {
+                    partFile.copyTo(finalApk, overwrite = true)
+                    runCatching { partFile.delete() }
+                }
+
+                cleanupOldUpdates(keepFileName = finalApk.name)
+
+                ApkDownloadOutcome(
+                    apkFile = finalApk,
+                    bytesDownloaded = finalApk.length(),
+                    totalBytes = finalApk.length(),
+                    sha256Result = Sha256VerificationResult.Match(
+                        computedSha256 = computedSha,
+                        expectedSha256 = expectedRef.sha256,
+                        sourceLabel = expectedRef.sourceLabel
+                    )
+                )
+            }
         }
-
-        val (expectedHash, sourceLabel) = expectedRef
-        if (!computedSha.equals(expectedHash, ignoreCase = true)) {
-            partFile.delete()
-            return@withContext ApkDownloadOutcome(
-                bytesDownloaded = downloadResult.bytesDownloaded,
-                totalBytes = downloadResult.totalBytes,
-                sha256Result = Sha256VerificationResult.Mismatch(
-                    computedSha256 = computedSha,
-                    expectedSha256 = expectedHash,
-                    sourceLabel = sourceLabel
-                ),
-                errorMessage = "El archivo descargado no superó la comprobación de seguridad y fue eliminado. Puedes reintentar la descarga."
-            )
-        }
-
-        if (!partFile.renameTo(finalApk)) {
-            partFile.copyTo(finalApk, overwrite = true)
-            partFile.delete()
-        }
-
-        cleanupOldUpdates(keepFileName = finalApk.name)
-
-        ApkDownloadOutcome(
-            apkFile = finalApk,
-            bytesDownloaded = finalApk.length(),
-            totalBytes = finalApk.length(),
-            sha256Result = Sha256VerificationResult.Match(
-                computedSha256 = computedSha,
-                expectedSha256 = expectedHash,
-                sourceLabel = sourceLabel
-            )
-        )
     }
 
     private suspend fun performDownloadWithOptionalRetry(
@@ -225,6 +251,7 @@ class ApkUpdateDownloader(
     ): ApkDownloadOutcome {
         var offset = initialOffset
         var retriedAfter416 = false
+        var transientAttempt = 0
 
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -258,10 +285,32 @@ class ApkUpdateDownloader(
                         403, 429 -> return ApkDownloadOutcome(
                             errorMessage = "El servidor está ocupado. Intenta descargar la actualización más tarde."
                         )
+                        in 500..599 -> {
+                            if (transientAttempt < maxRetries) {
+                                transientAttempt++
+                                offset = if (partFile.exists()) partFile.length() else 0L
+                                if (retryDelayMs > 0L) delay(retryDelayMs * transientAttempt)
+                                return@use
+                            }
+                            val savedBytes = if (partFile.exists()) partFile.length() else 0L
+                            return ApkDownloadOutcome(
+                                bytesDownloaded = savedBytes,
+                                totalBytes = fallbackTotalBytes.coerceAtLeast(0L),
+                                errorMessage = "El servidor no respondió correctamente. Puedes reintentar la descarga más tarde.",
+                                wasInterrupted = savedBytes > 0L,
+                                canResume = savedBytes > 0L
+                            )
+                        }
                         in 200..299 -> {
                             val body = response.body ?: return ApkDownloadOutcome(
                                 errorMessage = "La descarga no recibió datos válidos. Inténtalo de nuevo."
                             )
+                            val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+                            if (contentType.startsWith("text/html") || contentType.startsWith("application/xhtml")) {
+                                return ApkDownloadOutcome(
+                                    errorMessage = "El servidor no entregó un archivo de instalación válido. Inténtalo más tarde."
+                                )
+                            }
                             val isPartial = response.code == 206 &&
                                 offset > 0L &&
                                 contentRangeMatchesOffset(response.header("Content-Range"), offset)
@@ -332,28 +381,63 @@ class ApkUpdateDownloader(
             } catch (ce: CancellationException) {
                 call.cancel()
                 throw ce
+            } catch (ioe: IOException) {
+                if (transientAttempt < maxRetries) {
+                    transientAttempt++
+                    offset = if (partFile.exists()) partFile.length() else 0L
+                    if (retryDelayMs > 0L) delay(retryDelayMs * transientAttempt)
+                } else {
+                    throw ioe
+                }
             }
         }
     }
 
-    private fun resolveExpectedSha256(release: AvailableReleaseInfo): Pair<String, String>? {
+    private sealed class ExpectedSha256 {
+        data class Resolved(val sha256: String, val sourceLabel: String) : ExpectedSha256()
+        data class Conflict(val assetSha256: String, val metadataSha256: String) : ExpectedSha256()
+        data object Missing : ExpectedSha256()
+    }
+
+    private fun resolveExpectedSha256(release: AvailableReleaseInfo): ExpectedSha256 {
+        val metaHash = release.apkSha256?.trim()?.lowercase()
+            ?.takeIf { it.matches(Regex("^[0-9a-f]{64}$")) }
+
         val shaUrl = resolveAssetUrl(release.sha256DownloadUrl, release.sha256AssetId)
-        if (shaUrl != null && isAllowedDownloadUrl(shaUrl)) {
-            val fetchedHash = fetchSha256File(
+        val assetHash = if (shaUrl != null && isAllowedDownloadUrl(shaUrl)) {
+            fetchSha256File(
                 url = shaUrl,
                 useOctetStreamAccept = shaUrl.contains("api.github.com/")
             )
-            if (fetchedHash != null) {
-                return fetchedHash to "archivo de verificación"
-            }
+        } else {
+            null
         }
 
-        val metaHash = release.apkSha256?.trim()?.lowercase()
-        if (metaHash != null && metaHash.matches(Regex("^[0-9a-f]{64}$"))) {
-            return metaHash to "metadatos de la publicación"
+        if (assetHash != null && metaHash != null && !assetHash.equals(metaHash, ignoreCase = true)) {
+            return ExpectedSha256.Conflict(assetSha256 = assetHash, metadataSha256 = metaHash)
         }
 
-        return null
+        if (assetHash != null) {
+            return ExpectedSha256.Resolved(assetHash, "archivo de verificación")
+        }
+
+        if (metaHash != null) {
+            return ExpectedSha256.Resolved(metaHash, "metadatos de la publicación")
+        }
+
+        return ExpectedSha256.Missing
+    }
+
+    private fun looksLikeHtmlPayload(file: File): Boolean {
+        if (!file.exists() || file.length() < 6L) return false
+        return try {
+            val head = ByteArray(minOf(64L, file.length()).toInt())
+            FileInputStream(file).use { it.read(head) }
+            val prefix = head.toString(Charsets.UTF_8).trimStart().lowercase()
+            prefix.startsWith("<!doctype html") || prefix.startsWith("<html")
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun fetchSha256File(url: String, useOctetStreamAccept: Boolean): String? {
@@ -418,6 +502,8 @@ class ApkUpdateDownloader(
     companion object {
         const val MAX_APK_BYTES = 150L * 1024L * 1024L // 150 MB safety cap
         const val MAX_SHA256_BYTES = 64L * 1024L // 64 KB safety cap for companion .sha256 files
+        const val DEFAULT_MAX_RETRIES = 2
+        const val DEFAULT_RETRY_DELAY_MS = 350L
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)

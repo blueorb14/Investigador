@@ -47,10 +47,20 @@ class UpdatePreferences(
         prefs.edit().remove(KEY_DISMISSED_TAG).apply()
     }
 
+    fun selectedChannel(defaultChannel: UpdateChannel): UpdateChannel {
+        val raw = prefs.getString(KEY_UPDATE_CHANNEL, null)
+        return UpdateChannel.fromStorageKey(raw, defaultChannel)
+    }
+
+    fun setSelectedChannel(channel: UpdateChannel) {
+        prefs.edit().putString(KEY_UPDATE_CHANNEL, channel.name.lowercase()).apply()
+    }
+
     companion object {
         const val PREFS_NAME = "research_hub_updater_prefs"
         private const val KEY_LAST_CHECK_AT = "last_check_at_ms"
         private const val KEY_DISMISSED_TAG = "dismissed_release_tag"
+        private const val KEY_UPDATE_CHANNEL = "update_channel"
         const val AUTO_CHECK_INTERVAL_MS: Long = 24L * 60L * 60L * 1000L // 24 horas
     }
 }

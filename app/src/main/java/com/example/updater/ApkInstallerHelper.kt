@@ -150,7 +150,21 @@ object ApkInstallerHelper {
             )
         }
 
-        if (installedVersionCode != null && apkVersionCode != null && apkVersionCode <= installedVersionCode) {
+        if (apkVersionCode == null) {
+            return ApkCompatibilityReport(
+                status = CompatibilityStatus.UNKNOWN,
+                message = "No se pudo verificar el versionCode de la APK descargada.",
+                apkPackageName = apkPackageName,
+                apkVersionName = apkVersionName,
+                apkVersionCode = null,
+                apkCertSha256 = apkCertSha256,
+                installedPackageName = installedPackageName,
+                installedVersionCode = installedVersionCode,
+                installedCertSha256 = installedCertSha256
+            )
+        }
+
+        if (installedVersionCode != null && apkVersionCode <= installedVersionCode) {
             return ApkCompatibilityReport(
                 status = CompatibilityStatus.INCOMPATIBLE_VERSION_CODE,
                 message = "Conflicto de versión: el versionCode de la APK ($apkVersionCode) no supera al instalado ($installedVersionCode).",
@@ -191,6 +205,20 @@ object ApkInstallerHelper {
                 installedPackageName = installedPackageName,
                 installedVersionCode = installedVersionCode,
                 installedCertSha256 = normInstalled
+            )
+        }
+
+        if (normInstalled.isNullOrBlank()) {
+            return ApkCompatibilityReport(
+                status = CompatibilityStatus.UNKNOWN,
+                message = "No se pudo verificar el certificado de la aplicación instalada; por seguridad se bloqueó la instalación automática.",
+                apkPackageName = apkPackageName,
+                apkVersionName = apkVersionName,
+                apkVersionCode = apkVersionCode,
+                apkCertSha256 = normApk,
+                installedPackageName = installedPackageName,
+                installedVersionCode = installedVersionCode,
+                installedCertSha256 = null
             )
         }
 

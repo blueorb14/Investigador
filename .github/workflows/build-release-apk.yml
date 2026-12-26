@@ -2,16 +2,28 @@ name: CI/CD — Pruebas, compilación y publicación APK
 
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
-      skip_existing_check:
-        description: "Rechazar si el tag ya existe (recomendado: true)"
+      channel:
+        description: "Canal de la publicación (beta o stable)"
+        type: choice
+        required: true
+        default: beta
+        options:
+          - beta
+          - stable
+      publish_release:
+        description: "Publicar GitHub Release (desmarcar para compilación de verificación)"
+        type: boolean
         required: false
-        default: "true"
+        default: false
+      skip_existing_check:
+        description: "Omitir verificación de etiqueta existente (NO recomendado)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -31,6 +43,28 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Determinar y validar canal de publicación
+        id: channel
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            TARGET_CHANNEL="${INPUT_CHANNEL}"
+          else
+            # Este workflow compila variante debug: cualquier tag automático se publica como beta.
+            TARGET_CHANNEL="beta"
+          fi
+          if [ "${TARGET_CHANNEL}" = "stable" ]; then
+            echo "::error::Este workflow compila una variante debug. Para publicar en el canal 'stable', configura primero una compilación release y una estrategia de firma aprobada."
+            exit 1
+          fi
+          echo "channel=${TARGET_CHANNEL}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          echo "make_latest=false" >> "$GITHUB_OUTPUT"
+          echo "Canal validado: ${TARGET_CHANNEL} (prerelease=true, make_latest=false)"
+
       - name: Configurar JDK 21
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
@@ -45,21 +79,39 @@ jobs:
         run: python3 .github/scripts/extract_release_meta.py read-config --gradle app/build.gradle.kts
 
       - name: Verificar que no se sobrescriba una etiqueta o release existente
-        if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.skip_existing_check != 'false' }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.skip_existing_check != true }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TARGET_TAG: ${{ steps.cfg.outputs.release_tag }}
+          SHOULD_PUBLISH: ${{ github.event_name == 'push' || inputs.publish_release == true }}
         run: |
+          if [ "${SHOULD_PUBLISH}" != "true" ]; then
+            echo "Modo verificación sin publicación de Release; se omite bloqueo por tag existente."
+            exit 0
+          fi
           if gh api "repos/${GH_REPO}/releases/tags/${TARGET_TAG}" >/dev/null 2>&1; then
-            echo "::error::La release '${TARGET_TAG}' ya existe. Incrementa FULL_VERSION/versionCode o realiza un nuevo commit antes de publicar."
+            echo "::error::La release '${TARGET_TAG}' ya existe. Incrementa FULL_VERSION y versionCode antes de publicar."
             exit 1
           fi
-          if git ls-remote --tags origin "refs/tags/${TARGET_TAG}" | grep -q "${TARGET_TAG}"; then
+          if [ "${GITHUB_EVENT_NAME}" != "push" ] && git ls-remote --tags origin "refs/tags/${TARGET_TAG}" | grep -q "${TARGET_TAG}"; then
             echo "::error::La etiqueta '${TARGET_TAG}' ya existe en el repositorio remoto. No se sobrescribirá."
             exit 1
           fi
           echo "Etiqueta única verificada: ${TARGET_TAG}"
+
+      - name: Verificar que versionCode sea estrictamente superior a las releases publicadas
+        if: ${{ github.event_name == 'push' || inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_VC: ${{ steps.cfg.outputs.version_code }}
+        run: |
+          gh api --paginate --slurp "repos/${GH_REPO}/releases?per_page=100" > /tmp/existing-releases.json
+          python3 .github/scripts/extract_release_meta.py check-version-code \
+            --releases-json /tmp/existing-releases.json \
+            --target-vc "${TARGET_VC}"
+          rm -f /tmp/existing-releases.json
 
       - name: Ejecutar pruebas unitarias y Robolectric (obligatorio antes de compilar)
         run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
@@ -73,24 +125,22 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Restaurar firma permanente desde GitHub Secrets (sin clave aleatoria)
+      - name: Restaurar firma permanente desde GitHub Secrets (sin valores predeterminados)
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.ANDROID_DEBUG_KEYSTORE_PASS }}
           KEY_ALIAS: ${{ secrets.ANDROID_DEBUG_KEY_ALIAS }}
           EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_EXPECTED_CERT_SHA256 }}
         run: |
-          if [ -z "${KEYSTORE_B64}" ]; then
-            echo "::error::Falta el secret ANDROID_DEBUG_KEYSTORE_BASE64. Por seguridad y compatibilidad con instalaciones previas, NO se genera una clave temporal aleatoria."
+          if [ -z "${KEYSTORE_B64}" ] || [ -z "${KEYSTORE_PASS}" ] || [ -z "${KEY_ALIAS}" ]; then
+            echo "::error::Faltan secrets obligatorios de firma (ANDROID_DEBUG_KEYSTORE_BASE64, ANDROID_DEBUG_KEYSTORE_PASS o ANDROID_DEBUG_KEY_ALIAS). No se usarán contraseñas predeterminadas ni claves temporales."
             exit 1
           fi
           printf '%s' "${KEYSTORE_B64}" | tr -d '[:space:]' | base64 -d > debug.keystore
-          STORE_PASS="${KEYSTORE_PASS:-android}"
-          ALIAS_NAME="${KEY_ALIAS:-androiddebugkey}"
-          ACTUAL_SHA256=$(keytool -list -v -keystore debug.keystore -storepass "${STORE_PASS}" -alias "${ALIAS_NAME}" \
+          ACTUAL_SHA256=$(keytool -list -v -keystore debug.keystore -storepass "${KEYSTORE_PASS}" -alias "${KEY_ALIAS}" \
             | awk -F'SHA256: ' '/SHA256:/ {print $2; exit}' | tr -d ': ' | tr '[:upper:]' '[:lower:]')
           if [ -z "${ACTUAL_SHA256}" ]; then
-            echo "::error::No se pudo leer la huella SHA-256 de debug.keystore con el alias '${ALIAS_NAME}'."
+            echo "::error::No se pudo leer la huella SHA-256 de debug.keystore con el alias configurado."
             exit 1
           fi
           echo "Huella SHA-256 del keystore restaurado: ${ACTUAL_SHA256}"
@@ -100,6 +150,8 @@ jobs:
               echo "::error::Incompatibilidad de firma: esperada ${NORM_EXPECTED}, obtenida ${ACTUAL_SHA256}. Se aborta la publicación."
               exit 1
             fi
+          else
+            echo "::warning::ANDROID_EXPECTED_CERT_SHA256 no está configurado. Configúralo en GitHub Secrets para reforzar la verificación de firma."
           fi
 
       - name: Compilar APK Debug
@@ -147,19 +199,21 @@ jobs:
             --gradle app/build.gradle.kts \
             --apk "${{ steps.verify.outputs.apk_path }}" \
             --tag "${{ steps.cfg.outputs.release_tag }}" \
+            --channel "${{ steps.channel.outputs.channel }}" \
             --cert-sha256 "${{ steps.verify.outputs.cert_sha256 }}" \
             --cert-dn "${{ steps.verify.outputs.cert_dn }}" \
             --test-results app/build/test-results/testDebugUnitTest \
             --out-dir release-out
 
-      - name: Publicar GitHub Release automática (sin sobrescribir releases previas)
+      - name: Publicar GitHub Release controlada (sin sobrescribir releases previas)
+        if: ${{ github.event_name == 'push' || inputs.publish_release == true }}
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ steps.cfg.outputs.release_tag }}
           target_commitish: ${{ github.sha }}
-          name: "Research Hub ${{ steps.cfg.outputs.full_version }} (vc${{ steps.cfg.outputs.version_code }} · Debug)"
-          prerelease: true
-          make_latest: false
+          name: "Research Hub ${{ steps.cfg.outputs.full_version }} (vc${{ steps.cfg.outputs.version_code }} · ${{ steps.channel.outputs.channel }})"
+          prerelease: ${{ steps.channel.outputs.prerelease }}
+          make_latest: ${{ steps.channel.outputs.make_latest }}
           fail_on_unmatched_files: true
           body_path: ${{ steps.meta.outputs.notes_file }}
           files: |

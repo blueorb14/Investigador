@@ -120,11 +120,19 @@ class GitHubUpdateClient(
     private val currentApplicationId: String = BuildConfig.APPLICATION_ID,
     private val installedCertSha256: String? = null,
     private val allowPrereleases: Boolean = false,
+    private val channel: UpdateChannel = if (allowPrereleases) UpdateChannel.BETA else UpdateChannel.STABLE,
     private val client: OkHttpClient = defaultClient(),
     private val moshi: Moshi = Moshi.Builder().build()
 ) {
     private val releasesAdapter = moshi.adapter<List<GitHubReleaseResponse>>(
         Types.newParameterizedType(List::class.java, GitHubReleaseResponse::class.java)
+    )
+
+    private data class ReleaseCandidate(
+        val release: GitHubReleaseResponse,
+        val metadata: ParsedReleaseMetadata,
+        val apkAsset: GitHubReleaseAsset,
+        val sha256Asset: GitHubReleaseAsset?
     )
 
     suspend fun checkForUpdates(): UpdateCheckResult = withContext(Dispatchers.IO) {
@@ -165,45 +173,113 @@ class GitHubUpdateClient(
                             kind = UpdateErrorKind.INVALID_RESPONSE
                         )
 
-                        val validReleases = parsedReleases
+                        val channelReleases = parsedReleases
                             .filter { !it.isDraft }
-                            .filter { allowPrereleases || !it.isPrerelease }
+                            .filter { channel.includesPrereleases || !it.isPrerelease }
                             .filter { VersionComparator.isValidVersionTag(it.tagName) }
                             .filter { ReleaseMetadataParser.isAllowedRepositoryUrl(it.htmlUrl, owner, repo) }
 
-                        if (validReleases.isEmpty()) {
-                            return@withContext UpdateCheckResult.UpToDate(latestTag = null)
+                        if (channelReleases.isEmpty()) {
+                            return@withContext UpdateCheckResult.UpToDate(
+                                latestTag = null,
+                                channel = channel,
+                                hasAnyReleaseInChannel = false
+                            )
                         }
 
-                        val best = validReleases.maxWithOrNull { a, b ->
-                            val byVersion = VersionComparator.compareVersions(a.tagName, b.tagName)
-                            if (byVersion != 0) {
-                                byVersion
-                            } else {
-                                val aMeta = ReleaseMetadataParser.parse(a.body)
-                                val bMeta = ReleaseMetadataParser.parse(b.body)
-                                val byCode = (aMeta.versionCode ?: -1).compareTo(bMeta.versionCode ?: -1)
-                                if (byCode != 0) {
-                                    byCode
-                                } else {
-                                    (a.publishedAt ?: "").compareTo(b.publishedAt ?: "")
-                                }
+                        var skippedNewerMissingApk = false
+                        var skippedNewerWrongPkg = false
+                        var highestSeenTag: String? = null
+                        var highestSeenVc: Int? = null
+
+                        val eligibleCandidates = mutableListOf<ReleaseCandidate>()
+                        for (rel in channelReleases) {
+                            val meta = ReleaseMetadataParser.parse(rel.body)
+                            val isPotentiallyNewer = isNewerThanCurrent(rel.tagName, meta)
+                            if (highestSeenTag == null ||
+                                compareReleaseOrder(rel, meta, highestSeenTag, highestSeenVc, null) > 0
+                            ) {
+                                highestSeenTag = rel.tagName
+                                highestSeenVc = meta.versionCode
                             }
-                        } ?: return@withContext UpdateCheckResult.UpToDate(latestTag = null)
 
-                        val bestMeta = ReleaseMetadataParser.parse(best.body)
-                        val versionComparison = VersionComparator.compareVersions(best.tagName, currentFullVersion)
-                        val isNewer = versionComparison > 0 ||
-                            (versionComparison == 0 &&
-                                bestMeta.versionCode != null &&
-                                bestMeta.versionCode > currentVersionCode)
-                        if (!isNewer) {
-                            return@withContext UpdateCheckResult.UpToDate(latestTag = best.tagName)
+                            if (!meta.applicationId.isNullOrBlank() && meta.applicationId != currentApplicationId) {
+                                if (isPotentiallyNewer) skippedNewerWrongPkg = true
+                                continue
+                            }
+
+                            val apkAsset = selectApkAsset(rel.assets)
+                            if (apkAsset == null) {
+                                if (isPotentiallyNewer) skippedNewerMissingApk = true
+                                continue
+                            }
+
+                            val sha256Asset = selectCompanionSha256Asset(rel.assets, apkAsset)
+                            eligibleCandidates.add(
+                                ReleaseCandidate(
+                                    release = rel,
+                                    metadata = meta,
+                                    apkAsset = apkAsset,
+                                    sha256Asset = sha256Asset
+                                )
+                            )
                         }
 
-                        val apkAsset = selectApkAsset(best.assets)
-                        val sha256Asset = selectCompanionSha256Asset(best.assets, apkAsset)
-                        val safeApkUrl = apkAsset?.browserDownloadUrl?.takeIf {
+                        if (eligibleCandidates.isEmpty()) {
+                            val reason = when {
+                                skippedNewerMissingApk ->
+                                    "Se encontró una publicación más reciente, pero no incluye un archivo de instalación válido."
+                                skippedNewerWrongPkg ->
+                                    "Se encontró una publicación más reciente, pero corresponde a otro paquete."
+                                else -> null
+                            }
+                            return@withContext UpdateCheckResult.UpToDate(
+                                latestTag = highestSeenTag,
+                                channel = channel,
+                                hasAnyReleaseInChannel = true,
+                                latestVersionCode = highestSeenVc,
+                                skippedReason = reason
+                            )
+                        }
+
+                        val bestCandidate = eligibleCandidates.maxWithOrNull { a, b ->
+                            compareReleaseOrder(
+                                a.release,
+                                a.metadata,
+                                b.release.tagName,
+                                b.metadata.versionCode,
+                                b.release.publishedAt
+                            )
+                        } ?: return@withContext UpdateCheckResult.UpToDate(
+                            latestTag = highestSeenTag,
+                            channel = channel,
+                            hasAnyReleaseInChannel = true,
+                            latestVersionCode = highestSeenVc
+                        )
+
+                        val best = bestCandidate.release
+                        val bestMeta = bestCandidate.metadata
+                        val isNewer = isNewerThanCurrent(best.tagName, bestMeta)
+                        if (!isNewer) {
+                            val reason = when {
+                                skippedNewerMissingApk ->
+                                    "La publicación más reciente aún no incluye un archivo de instalación válido."
+                                skippedNewerWrongPkg ->
+                                    "La publicación más reciente no corresponde a esta aplicación."
+                                else -> null
+                            }
+                            return@withContext UpdateCheckResult.UpToDate(
+                                latestTag = best.tagName,
+                                channel = channel,
+                                hasAnyReleaseInChannel = true,
+                                latestVersionCode = bestMeta.versionCode,
+                                skippedReason = reason
+                            )
+                        }
+
+                        val apkAsset = bestCandidate.apkAsset
+                        val sha256Asset = bestCandidate.sha256Asset
+                        val safeApkUrl = apkAsset.browserDownloadUrl.takeIf {
                             ReleaseMetadataParser.isAllowedGitHubHttpsHost(it)
                         }
                         val safeShaUrl = sha256Asset?.browserDownloadUrl?.takeIf {
@@ -230,8 +306,8 @@ class GitHubUpdateClient(
                                 notes = best.body?.trim().orEmpty(),
                                 publishedAt = best.publishedAt,
                                 htmlUrl = best.htmlUrl,
-                                apkAssetName = apkAsset?.name,
-                                apkSizeBytes = apkAsset?.sizeBytes,
+                                apkAssetName = apkAsset.name,
+                                apkSizeBytes = apkAsset.sizeBytes,
                                 apkDownloadUrl = safeApkUrl,
                                 isNewerThanCurrent = true,
                                 apkSha256 = bestMeta.apkSha256,
@@ -239,7 +315,7 @@ class GitHubUpdateClient(
                                 releaseApplicationId = bestMeta.applicationId,
                                 certSha256 = bestMeta.certSha256,
                                 compatibilityWarning = warning,
-                                apkAssetId = apkAsset?.id,
+                                apkAssetId = apkAsset.id,
                                 certCompatible = certCompatible,
                                 sha256AssetId = sha256Asset?.id,
                                 sha256AssetName = sha256Asset?.name,
@@ -279,20 +355,54 @@ class GitHubUpdateClient(
         }
     }
 
+    /**
+     * Determina si una publicación supera a la instalada priorizando `versionCode`
+     * sobre las etiquetas de texto. Si una publicación antigua no informa `versionCode`,
+     * se recurre a la comparación estructurada de segmentos (y la instalación seguirá
+     * validando `apkVersionCode > installedVersionCode` antes de abrir Android).
+     */
+    internal fun isNewerThanCurrent(tagName: String, meta: ParsedReleaseMetadata): Boolean {
+        val releaseVc = meta.versionCode
+        if (releaseVc != null) {
+            return releaseVc > currentVersionCode
+        }
+        return VersionComparator.compareVersions(tagName, currentFullVersion) > 0
+    }
+
+    private fun compareReleaseOrder(
+        a: GitHubReleaseResponse,
+        aMeta: ParsedReleaseMetadata,
+        bTagName: String,
+        bVersionCode: Int?,
+        bPublishedAt: String?
+    ): Int {
+        val aVc = aMeta.versionCode
+        if (aVc != null && bVersionCode != null && aVc != bVersionCode) {
+            return aVc.compareTo(bVersionCode)
+        }
+        if (aVc != null && bVersionCode == null) return 1
+        if (aVc == null && bVersionCode != null) return -1
+
+        val byVersion = VersionComparator.compareVersions(a.tagName, bTagName)
+        if (byVersion != 0) return byVersion
+
+        return (a.publishedAt ?: "").compareTo(bPublishedAt ?: "")
+    }
+
     internal fun selectApkAsset(assets: List<GitHubReleaseAsset>): GitHubReleaseAsset? {
         val candidates = assets.filter { asset ->
             val lower = asset.name.lowercase()
             lower.endsWith(".apk") &&
                 !lower.endsWith(".sha256") &&
                 !lower.endsWith(".sha256.txt") &&
-                asset.sizeBytes >= 0L
+                asset.sizeBytes > 0L &&
+                ReleaseMetadataParser.isAllowedGitHubHttpsHost(asset.browserDownloadUrl)
         }
         if (candidates.isEmpty()) return null
         return candidates.maxByOrNull { asset ->
             var score = 0
             if (asset.name.startsWith("ResearchHub", ignoreCase = true)) score += 4
             if (asset.contentType.equals("application/vnd.android.package-archive", ignoreCase = true)) score += 2
-            if (ReleaseMetadataParser.isAllowedGitHubHttpsHost(asset.browserDownloadUrl)) score += 1
             score
         }
     }
@@ -306,11 +416,27 @@ class GitHubUpdateClient(
                 "${apkAsset.name}.sha256".lowercase(),
                 "${apkAsset.name}.sha256.txt".lowercase()
             )
-            assets.firstOrNull { it.name.lowercase() in exactNames }?.let { return it }
+            assets.firstOrNull {
+                it.name.lowercase() in exactNames &&
+                    ReleaseMetadataParser.isAllowedGitHubHttpsHost(it.browserDownloadUrl)
+            }?.let { return it }
+
+            val stem = apkAsset.name.substringBeforeLast('.').lowercase()
+            assets.firstOrNull { asset ->
+                val lower = asset.name.lowercase()
+                (lower.endsWith(".sha256") || lower.endsWith(".sha256.txt")) &&
+                    lower.startsWith(stem) &&
+                    ReleaseMetadataParser.isAllowedGitHubHttpsHost(asset.browserDownloadUrl)
+            }?.let { return it }
         }
+
+        val apkCount = assets.count { it.name.lowercase().endsWith(".apk") }
+        if (apkCount > 1) return null
+
         return assets.firstOrNull { asset ->
             val lower = asset.name.lowercase()
-            lower.endsWith(".sha256") || lower.endsWith(".sha256.txt")
+            (lower.endsWith(".sha256") || lower.endsWith(".sha256.txt")) &&
+                ReleaseMetadataParser.isAllowedGitHubHttpsHost(asset.browserDownloadUrl)
         }
     }
 
