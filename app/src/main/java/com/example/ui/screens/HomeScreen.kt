@@ -52,8 +52,8 @@ import androidx.compose.ui.unit.dp
 import com.example.AppInfo
 import com.example.R
 import com.example.io.DocumentFormatter
-import com.example.model.ResearchRecord
 import com.example.model.ResearchStatus
+import com.example.model.ResearchSummary
 import com.example.ui.ActiveTaskState
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ResearchCard
@@ -67,7 +67,7 @@ import com.example.updater.AvailableReleaseInfo
  */
 @Composable
 fun HomeScreen(
-    researches: List<ResearchRecord>,
+    researches: List<ResearchSummary>,
     activeTask: ActiveTaskState?,
     onNewResearchClick: () -> Unit,
     onImportClick: () -> Unit,
@@ -81,7 +81,7 @@ fun HomeScreen(
 ) {
     val completedCount = researches.count { it.status == ResearchStatus.COMPLETED }
     val errorCount = researches.count { it.status == ResearchStatus.ERROR }
-    val sourceCount = researches.sumOf { it.sources.size }
+    val sourceCount = researches.sumOf { it.sourceCount }
     val latestResearch = researches.firstOrNull()
     val previousActivity = if (researches.size > 1) researches.drop(1).take(3) else emptyList()
 
@@ -287,7 +287,7 @@ private fun UpdateAvailableBannerCard(
 
 @Composable
 private fun LatestResearchCard(
-    record: ResearchRecord,
+    record: ResearchSummary,
     onOpen: () -> Unit
 ) {
     Card(

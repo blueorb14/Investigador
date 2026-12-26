@@ -89,3 +89,33 @@ data class ResearchRecord(
     val importedFrom: String? = null,
     val sources: List<ResearchSource> = emptyList()
 )
+
+/**
+ * Proyección ligera de una investigación para listados, métricas y filtros.
+ * No incluye contenido extraído, desarrollo ni diagnósticos de extracción,
+ * y deliberadamente no ofrece conversión a [ResearchRecord] para evitar
+ * sobrescrituras parciales en la base de datos.
+ */
+data class ResearchSummary(
+    val id: String,
+    val title: String,
+    val queryDescription: String,
+    val summary: String = "",
+    val updatedAt: Long,
+    val status: ResearchStatus,
+    val progressPercent: Int = 0,
+    val importedFrom: String? = null,
+    val sourceCount: Int = 0,
+    val primarySourceUrl: String? = null,
+    val sourceUrls: List<String> = emptyList()
+) {
+    fun matchesFilter(query: String, statusFilter: ResearchStatus?): Boolean {
+        val matchesStatus = statusFilter == null || status == statusFilter
+        val q = query.trim().lowercase()
+        val matchesQuery = q.isEmpty() ||
+            title.lowercase().contains(q) ||
+            queryDescription.lowercase().contains(q) ||
+            sourceUrls.any { it.lowercase().contains(q) }
+        return matchesStatus && matchesQuery
+    }
+}

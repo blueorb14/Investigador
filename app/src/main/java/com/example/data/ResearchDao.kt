@@ -14,6 +14,25 @@ interface ResearchDao {
     @Query("SELECT * FROM researches ORDER BY updated_at DESC")
     fun observeAll(): Flow<List<ResearchWithSources>>
 
+    @Query(
+        """
+        SELECT
+            r.id AS id,
+            r.title AS title,
+            r.query_description AS query_description,
+            r.summary AS summary,
+            r.updated_at AS updated_at,
+            r.status AS status,
+            r.progress_percent AS progress_percent,
+            r.imported_from AS imported_from,
+            s.original_url AS source_url
+        FROM researches r
+        LEFT JOIN sources s ON s.research_id = r.id
+        ORDER BY r.updated_at DESC, r.id ASC, s.id ASC
+        """
+    )
+    fun observeSummaryRows(): Flow<List<ResearchSummaryJoinRow>>
+
     @Transaction
     @Query("SELECT * FROM researches WHERE id = :id LIMIT 1")
     fun observeById(id: String): Flow<ResearchWithSources?>

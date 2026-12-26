@@ -3,6 +3,7 @@ package com.example.data
 import com.example.model.ResearchRecord
 import com.example.model.ResearchSource
 import com.example.model.ResearchStatus
+import com.example.model.ResearchSummary
 import com.example.model.SourceExtractionStatus
 import com.example.model.VerificationStatus
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +14,9 @@ class ResearchRepository(private val dao: ResearchDao) {
 
     fun observeAll(): Flow<List<ResearchRecord>> =
         dao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    fun observeSummaries(): Flow<List<ResearchSummary>> =
+        dao.observeSummaryRows().map { rows -> rows.toSummaries() }
 
     fun observeById(id: String): Flow<ResearchRecord?> =
         dao.observeById(id).map { it?.toDomain() }

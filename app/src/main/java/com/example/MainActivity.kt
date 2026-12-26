@@ -67,7 +67,7 @@ fun ResearchHubApp(
 ) {
     val darkOverride by viewModel.darkThemeOverride.collectAsStateWithLifecycle()
     val useDark = darkOverride ?: isSystemInDarkTheme()
-    val researches by viewModel.researches.collectAsStateWithLifecycle()
+    val researchSummaries by viewModel.researchSummaries.collectAsStateWithLifecycle()
     val activeTask by viewModel.activeTask.collectAsStateWithLifecycle()
     val updaterState by viewModel.updaterState.collectAsStateWithLifecycle()
 
@@ -184,7 +184,7 @@ fun ResearchHubApp(
                 ) {
                     composable(TopLevelDestination.HOME.route) {
                         HomeScreen(
-                            researches = researches,
+                            researches = researchSummaries,
                             activeTask = activeTask,
                             onNewResearchClick = {
                                 navController.navigate(TopLevelDestination.NEW.route)
@@ -223,7 +223,7 @@ fun ResearchHubApp(
 
                     composable(TopLevelDestination.HISTORY.route) {
                         HistoryScreen(
-                            researches = researches,
+                            researches = researchSummaries,
                             onOpenResearch = { id ->
                                 navController.navigate(AppRoutes.detailRoute(id))
                             },
@@ -235,13 +235,13 @@ fun ResearchHubApp(
 
                     composable(TopLevelDestination.LIBRARY.route) {
                         LibraryScreen(
-                            researches = researches,
+                            researches = researchSummaries,
                             onImportFileClick = { launchImportPicker() },
                             onOpenResearch = { id ->
                                 navController.navigate(AppRoutes.detailRoute(id))
                             },
-                            onShareMarkdown = viewModel::shareMarkdown,
-                            onShareRhub = viewModel::shareRhub
+                            onShareMarkdown = viewModel::shareMarkdownById,
+                            onShareRhub = viewModel::shareRhubById
                         )
                     }
 

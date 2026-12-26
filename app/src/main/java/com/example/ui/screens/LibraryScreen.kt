@@ -36,22 +36,22 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.io.DocumentFormatter
-import com.example.model.ResearchRecord
 import com.example.model.ResearchStatus
+import com.example.model.ResearchSummary
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ResearchStatusBadge
 
 @Composable
 fun LibraryScreen(
-    researches: List<ResearchRecord>,
+    researches: List<ResearchSummary>,
     onImportFileClick: () -> Unit,
     onOpenResearch: (String) -> Unit,
-    onShareMarkdown: (ResearchRecord) -> Unit,
-    onShareRhub: (ResearchRecord) -> Unit,
+    onShareMarkdown: (String) -> Unit,
+    onShareRhub: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val importedCount = remember(researches) { researches.count { !it.importedFrom.isNullOrBlank() } }
-    val withSourcesCount = remember(researches) { researches.count { it.sources.isNotEmpty() } }
+    val withSourcesCount = remember(researches) { researches.count { it.sourceCount > 0 } }
     val completed = remember(researches) { researches.filter { it.status == ResearchStatus.COMPLETED } }
     val draftsOrIssues = remember(researches) { researches.filter { it.status != ResearchStatus.COMPLETED } }
 
@@ -138,8 +138,8 @@ fun LibraryScreen(
                     LibraryDocumentRow(
                         record = record,
                         onOpen = { onOpenResearch(record.id) },
-                        onShareMd = { onShareMarkdown(record) },
-                        onShareRhub = { onShareRhub(record) }
+                        onShareMd = { onShareMarkdown(record.id) },
+                        onShareRhub = { onShareRhub(record.id) }
                     )
                 }
             }
@@ -157,8 +157,8 @@ fun LibraryScreen(
                     LibraryDocumentRow(
                         record = record,
                         onOpen = { onOpenResearch(record.id) },
-                        onShareMd = { onShareMarkdown(record) },
-                        onShareRhub = { onShareRhub(record) }
+                        onShareMd = { onShareMarkdown(record.id) },
+                        onShareRhub = { onShareRhub(record.id) }
                     )
                 }
             }
@@ -170,7 +170,7 @@ fun LibraryScreen(
 
 @Composable
 private fun LibraryDocumentRow(
-    record: ResearchRecord,
+    record: ResearchSummary,
     onOpen: () -> Unit,
     onShareMd: () -> Unit,
     onShareRhub: () -> Unit

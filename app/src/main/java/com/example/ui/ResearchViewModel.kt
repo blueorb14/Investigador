@@ -18,6 +18,7 @@ import com.example.io.TextImportManager
 import com.example.model.ImageDownloadStatus
 import com.example.model.ResearchRecord
 import com.example.model.ResearchStatus
+import com.example.model.ResearchSummary
 import com.example.model.SourceExtractionStatus
 import com.example.model.VerificationStatus
 import com.example.updater.ApkCompatibilityReport
@@ -99,6 +100,13 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     private var updateCheckJob: Job? = null
 
     val researches: StateFlow<List<ResearchRecord>> = repository.observeAll()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    val researchSummaries: StateFlow<List<ResearchSummary>> = repository.observeSummaries()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
@@ -474,6 +482,28 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     fun shareRhub(record: ResearchRecord) {
         ShareHelper.shareRhub(getApplication(), record, rhubManager).onFailure {
             emitMessage("No se pudo compartir paquete RHUB: ${it.message ?: "error"}.")
+        }
+    }
+
+    fun shareMarkdownById(researchId: String) {
+        viewModelScope.launch {
+            val record = withContext(Dispatchers.IO) { repository.getById(researchId) }
+            if (record == null) {
+                emitMessage("No se encontró la investigación seleccionada.")
+                return@launch
+            }
+            shareMarkdown(record)
+        }
+    }
+
+    fun shareRhubById(researchId: String) {
+        viewModelScope.launch {
+            val record = withContext(Dispatchers.IO) { repository.getById(researchId) }
+            if (record == null) {
+                emitMessage("No se encontró la investigación seleccionada.")
+                return@launch
+            }
+            shareRhub(record)
         }
     }
 

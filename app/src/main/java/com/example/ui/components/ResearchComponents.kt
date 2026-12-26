@@ -35,8 +35,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.io.DocumentFormatter
-import com.example.model.ResearchRecord
 import com.example.model.ResearchStatus
+import com.example.model.ResearchSummary
 import com.example.model.SourceExtractionStatus
 import com.example.model.VerificationStatus
 
@@ -164,7 +164,7 @@ private fun BadgePill(
 
 @Composable
 fun ResearchCard(
-    record: ResearchRecord,
+    record: ResearchSummary,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -235,7 +235,7 @@ fun ResearchCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    val primaryUrl = record.sources.firstOrNull()?.originalUrl
+                    val primaryUrl = record.primarySourceUrl
                     Icon(
                         imageVector = Icons.Outlined.Link,
                         contentDescription = null,
@@ -245,9 +245,9 @@ fun ResearchCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = when {
-                            record.sources.isEmpty() -> "Sin fuente URL"
-                            record.sources.size == 1 -> primaryUrl.orEmpty()
-                            else -> "${record.sources.size} fuentes"
+                            record.sourceCount == 0 -> "Sin fuente URL"
+                            record.sourceCount == 1 -> primaryUrl.orEmpty()
+                            else -> "${record.sourceCount} fuentes"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,

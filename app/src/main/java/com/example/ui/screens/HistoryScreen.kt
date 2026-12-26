@@ -33,31 +33,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.example.model.ResearchRecord
 import com.example.model.ResearchStatus
+import com.example.model.ResearchSummary
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ResearchCard
 
 @Composable
 fun HistoryScreen(
-    researches: List<ResearchRecord>,
+    researches: List<ResearchSummary>,
     onOpenResearch: (String) -> Unit,
     onDeleteResearch: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedStatus by remember { mutableStateOf<ResearchStatus?>(null) }
-    var pendingDelete by remember { mutableStateOf<ResearchRecord?>(null) }
+    var pendingDelete by remember { mutableStateOf<ResearchSummary?>(null) }
 
     val filtered = remember(researches, searchQuery, selectedStatus) {
         researches.filter { item ->
-            val matchesStatus = selectedStatus == null || item.status == selectedStatus
-            val q = searchQuery.trim().lowercase()
-            val matchesQuery = q.isEmpty() ||
-                item.title.lowercase().contains(q) ||
-                item.queryDescription.lowercase().contains(q) ||
-                item.sources.any { it.originalUrl.lowercase().contains(q) }
-            matchesStatus && matchesQuery
+            item.matchesFilter(searchQuery, selectedStatus)
         }
     }
 
